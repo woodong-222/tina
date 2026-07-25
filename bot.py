@@ -1,9 +1,10 @@
 import logging
 import logging.handlers
 import datetime
+import time
 from zoneinfo import ZoneInfo
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 import database as db
 from config import Config
@@ -57,6 +58,11 @@ COGS = [
     "cogs.settings",
 ]
 
+# 게이트웨이가 이 시간(초) 이상 끊겨있으면 프로세스를 종료해 Docker가 재시작하도록 유도한다.
+# discord.py의 지수 백오프가 과도하게 커져(예: 16분) 네트워크 복구 후에도 오래 오프라인으로
+# 남는 문제를 방지한다.
+GATEWAY_DISCONNECT_TIMEOUT = 300  # 5분
+
 
 class TinaBot(commands.Bot):
     def __init__(self):
@@ -64,6 +70,8 @@ class TinaBot(commands.Bot):
         intents.members = True
         intents.message_content = True
         super().__init__(command_prefix="!", intents=intents)
+        # 게이트웨이 연결이 끊긴 시점(monotonic). 연결 정상이면 None.
+        self._disconnected_since = None
 
     async def setup_hook(self):
         await db.init_db()
@@ -79,7 +87,31 @@ class TinaBot(commands.Bot):
         await self.tree.sync()
         logger.info("슬래시 명령어 글로벌 동기화 완료")
 
+        self._watchdog.start()
+
+    async def on_resumed(self):
+        self._disconnected_since = None
+
+    async def on_disconnect(self):
+        # 정상 재연결 시에도 매번 발생하므로, 최초 끊긴 시점만 기록하고
+        # on_ready/on_resumed에서 초기화한다. 실제로 오래 끊긴 경우만 워치독이 처리한다.
+        if self._disconnected_since is None:
+            self._disconnected_since = time.monotonic()
+
+    @tasks.loop(minutes=1)
+    async def _watchdog(self):
+        if (
+            self._disconnected_since is not None
+            and time.monotonic() - self._disconnected_since > GATEWAY_DISCONNECT_TIMEOUT
+        ):
+            logger.error(
+                "게이트웨이가 %d초 이상 끊겨있어 프로세스를 종료합니다 (Docker 재시작 유도)",
+                GATEWAY_DISCONNECT_TIMEOUT,
+            )
+            os._exit(1)
+
     async def on_ready(self):
+        self._disconnected_since = None
         logger.info("봇 온라인: %s (ID: %s)", self.user.name, self.user.id)
         await self.change_presence(
             activity=discord.Activity(
