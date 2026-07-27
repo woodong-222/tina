@@ -180,14 +180,14 @@ def weekly_report_embed(
 ) -> discord.Embed:
     """주간 리포트 Embed"""
     embed = discord.Embed(
-        title=f"🏆 주간 블로그 리포트 ({format_date_range(week_start, week_end)})",
+        title=f"📊 주간 블로그 리포트 ({format_date_range(week_start, week_end)})",
         description="지난 한 주 동안 다들 고생 많으셨어요! 이번 주 최종 순위를 확인해볼게요.",
         color=COLOR_INFO,
         timestamp=get_kst_now()
     )
 
     embed.add_field(
-        name="작성 순위",
+        name="✍️ 작성 순위",
         value=_truncate_field(_rank_lines(member_stats, with_penalty=not is_paused)),
         inline=False,
     )
@@ -219,7 +219,7 @@ def weekly_report_embed(
         )
         if streak_items:
             lines = [f"🔥 **{names.get(str(did), '알 수 없음')}** — **{c}주 연속**" for did, c in streak_items]
-            embed.add_field(name="연속 작성 중", value=_truncate_field("\n".join(lines)), inline=False)
+            embed.add_field(name="​\n🔥 연속 작성 중", value=_truncate_field("\n".join(lines)), inline=False)
 
     embed.set_footer(text="티나 • 주간 리포트")
 
@@ -667,7 +667,7 @@ def leaderboard_embed(entries: list[dict], streak_entries: list[dict] | None = N
         items = [(e.get("discord_name", "알 수 없음"), e["best"]) for e in streak_entries]
         slines = _shared_rank_lines(items, "주 연속")
         if slines:
-            embed.add_field(name="🔥 최장 연속 스트릭", value=_truncate_field("\n".join(slines)), inline=False)
+            embed.add_field(name="🏆 최장 연속 스트릭", value=_truncate_field("\n".join(slines)), inline=False)
 
     embed.set_footer(text="티나 • 명예의 전당")
     return embed
