@@ -245,7 +245,8 @@ async def get_posts_in_range(member_id: int, start_date: str, end_date: str) -> 
     async with _pool.acquire() as conn:
         rows = await conn.fetch(
             """SELECT * FROM posts
-               WHERE member_id = $1 AND published_at >= $2 AND published_at <= $3
+               WHERE member_id = $1 AND is_initial = 0
+                 AND published_at >= $2 AND published_at <= $3
                ORDER BY published_at DESC""",
             member_id, start_date, end_date
         )
@@ -256,7 +257,8 @@ async def get_post_count_in_range(member_id: int, start_date: str, end_date: str
     async with _pool.acquire() as conn:
         val = await conn.fetchval(
             """SELECT COUNT(*) FROM posts
-               WHERE member_id = $1 AND published_at >= $2 AND published_at <= $3""",
+               WHERE member_id = $1 AND is_initial = 0
+                 AND published_at >= $2 AND published_at <= $3""",
             member_id, start_date, end_date
         )
         return val or 0
