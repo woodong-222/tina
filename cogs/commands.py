@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timedelta
 
 import database as db
-from utils.time_utils import get_week_range, get_month_range, format_date_range
+from utils.time_utils import get_week_range, get_month_range, format_date_range, format_start_date
 from utils.components import BlogRegisterModal, UnregisterView
 from utils.embed_builder import (
     stats_embed, status_embed, help_embed, admin_help_embed, penalty_embed,
@@ -14,6 +14,7 @@ from utils.embed_builder import (
     not_registered_embed,
     no_members_embed, system_error_embed, post_list_embed,
     leaderboard_embed, streak_embed, streak_detail_embed,
+    rules_embed,
 )
 
 logger = logging.getLogger(__name__)
@@ -192,6 +193,42 @@ class Commands(commands.Cog):
         remind_day_str = f"{days[(r_day - 1) % 7]}요일"
 
         embed = help_embed(reset_day_str, reset_time_str, remind_day_str)
+        await interaction.response.send_message(embed=embed)
+
+    # ===== 규칙 =====
+
+    @app_commands.command(name="규칙", description="블로그 모임 규칙을 확인합니다")
+    @app_commands.guild_only()
+    async def rules(self, interaction: discord.Interaction):
+        guild_id = str(interaction.guild_id)
+        r_day, r_hour, r_min = await db.get_reset_time(guild_id)
+        days = ["월", "화", "수", "목", "금", "토", "일"]
+        reset_day_str = f"{days[r_day]}요일"
+        reset_time_str = f"{r_hour:02d}:{r_min:02d}"
+
+        penalty_str = await db.get_setting("penalty_amount", default="5000", guild_id=guild_id)
+        try:
+            penalty_amount = int(penalty_str)
+        except ValueError:
+            penalty_amount = 5000
+
+        start_raw = await db.get_setting("start_date", default="", guild_id=guild_id)
+        start_str = format_start_date(start_raw) if start_raw else "미설정"
+
+        # 실제 등록 멤버 이름만(중복 제거, 태그 없이)
+        all_members = await db.get_all_members(guild_id)
+        seen = set()
+        names = []
+        for m in all_members:
+            did = m["discord_id"]
+            if did in seen:
+                continue
+            seen.add(did)
+            gm = interaction.guild.get_member(int(did)) if interaction.guild else None
+            names.append(gm.display_name if gm else m["discord_name"])
+        members_line = ", ".join(names) if names else "아직 없음"
+
+        embed = rules_embed(reset_day_str, reset_time_str, penalty_amount, start_str, members_line)
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="관리자도움말", description="관리자 전용 명령어 목록을 안내합니다")
