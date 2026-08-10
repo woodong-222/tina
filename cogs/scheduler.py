@@ -102,6 +102,17 @@ class Scheduler(commands.Cog):
         week_start, week_end = get_last_week_range(reset_weekday=r_day, reset_hour=r_hour, reset_minute=r_min)
         members = await db.get_all_members(guild_id)
 
+        # 시작일 이전에 완전히 끝난 주는 벌금/스트릭 집계 대상이 아니다(미설정이면 게이트 없음).
+        before_start = False
+        start_date_str = await db.get_setting("start_date", default="", guild_id=guild_id)
+        if start_date_str:
+            try:
+                start_dt = datetime.strptime(start_date_str, "%Y-%m-%d")
+                week_end_dt = datetime.strptime(week_end, "%Y-%m-%d %H:%M:%S")
+                before_start = week_end_dt < start_dt
+            except Exception:
+                before_start = False
+
         penalty_amount_str = await db.get_setting("penalty_amount", default="5000", guild_id=guild_id)
         penalty_amount = int(penalty_amount_str)
 
@@ -142,7 +153,7 @@ class Scheduler(commands.Cog):
 
         # 벌금은 discord_id별로 한 번만 부과
         for stat in member_stats:
-            if stat["post_count"] == 0 and not is_paused:
+            if stat["post_count"] == 0 and not is_paused and not before_start:
                 first_member_id = stat["member_ids"][0]
                 already_exists = await db.is_penalty_exists(first_member_id, week_start)
                 if not already_exists:
@@ -156,6 +167,8 @@ class Scheduler(commands.Cog):
         ).strftime("%Y-%m-%d %H:%M:%S")
         streaks = {}
         for stat in member_stats:
+            if before_start:
+                break
             did = stat["discord_id"]
             s = await db.get_streak(guild_id, did)
             if s["last_week"] == week_start:

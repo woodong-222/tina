@@ -3,7 +3,7 @@ import discord
 
 import database as db
 from utils.registration import register_and_report
-from utils.time_utils import parse_pause_until
+from utils.time_utils import parse_pause_until, parse_start_date, format_start_date
 from utils.embed_builder import (
     info_embed, error_embed, unregister_success_embed,
     settings_changed_embed, COLOR_ADMIN,
@@ -69,9 +69,17 @@ class _UnregisterSelect(discord.ui.Select):
         await db.remove_member(p.guild_id, p.discord_id, platform)
         platform_name = "티스토리" if platform == "tistory" else "벨로그"
         name = p.target_name or interaction.user.display_name
+        # ephemeral 선택 UI를 닫고, 결과는 채널 전체에 공개(+대상 유저 태그)한다.
         await interaction.response.edit_message(
-            embed=unregister_success_embed(name, platform_name), view=None
+            embed=info_embed("삭제 처리 완료", "삭제 결과를 채널에 공개했어요."), view=None
         )
+        try:
+            await interaction.channel.send(
+                content=f"<@{p.discord_id}>",
+                embed=unregister_success_embed(name, platform_name),
+            )
+        except Exception as e:
+            logger.warning("삭제 결과 공개 발송 실패 (Guild: %s): %s", p.guild_id, e)
         p.stop()
 
 
@@ -210,6 +218,37 @@ class ResetTimeView(_AdminView):
         self.stop()
         logger.info("초기화 시간 설정(패널): %s %02d:%02d (Guild: %s)",
                     _DAYS[self.weekday], self.hour, self.minute, self.guild_id)
+
+
+# ===== 시작일 모달 =====
+
+class StartDateModal(discord.ui.Modal, title="시작일 설정"):
+    date = discord.ui.TextInput(
+        label="모임 시작일",
+        placeholder="예: 5월 11일 / 5/11 / 2026-05-11",
+        required=True, max_length=20,
+    )
+
+    def __init__(self, guild_id: str):
+        super().__init__(timeout=_TIMEOUT)
+        self.guild_id = guild_id
+
+    async def on_submit(self, interaction: discord.Interaction):
+        ymd = parse_start_date(self.date.value)
+        if ymd is None:
+            await interaction.response.send_message(
+                embed=error_embed("날짜 형식이 올바르지 않아요.\n예: `5월 11일` / `5/11` / `2026-05-11`"),
+                ephemeral=True,
+            )
+            return
+        await db.set_setting(self.guild_id, "start_date", ymd)
+        pretty = format_start_date(ymd)
+        await interaction.response.send_message(
+            embed=info_embed("시작일 설정", f"모임 시작일을 **{pretty}**로 설정했어요!", color=COLOR_ADMIN),
+            ephemeral=True,
+        )
+        await _announce_setting(interaction, self.guild_id, f"모임 시작일이 **{pretty}**로 설정되었어요.")
+        logger.info("시작일 설정(패널): %s (Guild: %s)", ymd, self.guild_id)
 
 
 # ===== 벌금 금액 모달 =====
@@ -361,6 +400,7 @@ class SettingsPanelView(_AdminView):
         options=[
             discord.SelectOption(label="알림 채널", value="channel", emoji="📢"),
             discord.SelectOption(label="초기화 요일/시간", value="reset", emoji="⏰"),
+            discord.SelectOption(label="시작일", value="start_date", emoji="📅"),
             discord.SelectOption(label="벌금 금액", value="penalty_amount", emoji="💰"),
             discord.SelectOption(label="벌금 정지/재개", value="penalty_pause", emoji="⏸️"),
         ],
@@ -384,6 +424,8 @@ class SettingsPanelView(_AdminView):
             )
             view.message = interaction.message
             self.stop()
+        elif choice == "start_date":
+            await interaction.response.send_modal(StartDateModal(self.guild_id))
         elif choice == "penalty_amount":
             await interaction.response.send_modal(PenaltyAmountModal(self.guild_id))
         elif choice == "penalty_pause":

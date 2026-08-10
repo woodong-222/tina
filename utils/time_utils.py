@@ -98,6 +98,54 @@ def parse_pause_until(date_str: str) -> datetime | None:
     return dt
 
 
+_START_DAYS = ["월", "화", "수", "목", "금", "토", "일"]
+
+
+def parse_start_date(date_str: str) -> str | None:
+    """모임 시작일 파싱. '5월 11일' / '5/11' / '2026-05-11' 지원 (시간 무시, 과거 허용).
+    성공 시 'YYYY-MM-DD' 문자열 반환, 실패 시 None."""
+    now = get_kst_now()
+    year = now.year
+    s = date_str.strip()
+    dt = None
+
+    m = re.fullmatch(r'(\d{1,2})월\s*(\d{1,2})일', s)
+    if m:
+        try:
+            dt = datetime(year, int(m.group(1)), int(m.group(2)))
+        except ValueError:
+            return None
+
+    if dt is None:
+        m = re.fullmatch(r'(\d{1,2})/(\d{1,2})', s)
+        if m:
+            try:
+                dt = datetime(year, int(m.group(1)), int(m.group(2)))
+            except ValueError:
+                return None
+
+    if dt is None:
+        m = re.fullmatch(r'(\d{4})-(\d{1,2})-(\d{1,2})', s)
+        if m:
+            try:
+                dt = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            except ValueError:
+                return None
+
+    if dt is None:
+        return None
+    return dt.strftime("%Y-%m-%d")
+
+
+def format_start_date(date_ymd: str) -> str:
+    """'YYYY-MM-DD' → 'M월 D일(요일)'. 파싱 실패 시 원본 반환."""
+    try:
+        d = datetime.strptime(date_ymd, "%Y-%m-%d")
+    except (ValueError, TypeError):
+        return date_ymd
+    return f"{d.month}월 {d.day}일({_START_DAYS[d.weekday()]})"
+
+
 def format_date_range(start: str, end: str) -> str:
     """날짜 범위를 보기 좋게 포맷 (05/05 ~ 05/11)"""
     s_date = start.split(" ")[0]
