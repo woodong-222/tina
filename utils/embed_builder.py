@@ -347,27 +347,27 @@ def _schedule_field_value(reset_day: str, reset_time: str, remind_day: str) -> s
 def rules_text(reset_day: str, reset_time: str, penalty_amount: int, start_date_str: str, members_line: str) -> str:
     """블로그 모임 규칙 전문(plain). 멤버 목록·초기화 시간·벌금·시작일만 서버 값으로 치환."""
     return (
-        f"멤버: {members_line}\n"
-        f"시작일: {start_date_str}\n"
+        f"- 멤버: {members_line}\n"
+        f"- 시작일: {start_date_str}\n"
         "\n"
         "🎈 규칙\n"
-        f"일주일에 최소 한 개 이상 기술 블로그 글을 올립니다. - 매주 {reset_day} {reset_time}마다 초기화\n"
-        f"1번 규칙을 지키지 못했을 경우 벌금 {penalty_amount:,}원 적립합니다.(벌금 정산은 디스코드 봇으로 기록을 계속해두고, 탈퇴/추가 인원이 있거나 벌금이 적당히 쌓였으면 정산 후 멤버들에게 재분배)\n"
-        "작성한 글의 주제는 가급적 기술적인 내용(공부 기록, 프로젝트 회고, 트러블 슈팅, 이론 정리 등)을 권장하지만, 세세하게 기술적인 내용이 아니더라도 트집은 잡지 않습니다.\n"
-        "같이 참여하는 멤버가 글 포스팅 했을 시 내용 읽어보고 단순한 인사보다는 질문이나 소감 등 관련된 내용으로 댓글 하나씩 써주기 권장합니다.\n"
-        "벌금이 많지 않는 만큼 몸 상태가 안좋아서 이번주는 쉬겠다, 이번 주에 시험기간이라 못쓴다 이런 핑계는 안받고 벌금으로 증명합니다.\n"
-        "취업이나 프로젝트로 인한 탈퇴는 자유롭게 받되, 탈퇴 후 다시 도전하려면 가입비 만원(신규 가입은 면제)\n"
+        f"1. 일주일에 최소 한 개 이상 기술 블로그 글을 올립니다. - 매주 {reset_day} {reset_time}마다 초기화\n"
+        f"2. 1번 규칙을 지키지 못했을 경우 벌금 {penalty_amount:,}원 적립합니다.(벌금 정산은 디스코드 봇으로 기록을 계속해두고, 탈퇴/추가 인원이 있거나 벌금이 적당히 쌓였으면 정산 후 멤버들에게 재분배)\n"
+        "3. 작성한 글의 주제는 가급적 기술적인 내용(공부 기록, 프로젝트 회고, 트러블 슈팅, 이론 정리 등)을 권장하지만, 세세하게 기술적인 내용이 아니더라도 트집은 잡지 않습니다.\n"
+        "4. 같이 참여하는 멤버가 글 포스팅 했을 시 내용 읽어보고 단순한 인사보다는 질문이나 소감 등 관련된 내용으로 댓글 하나씩 써주기 권장합니다.\n"
+        "5. 벌금이 많지 않는 만큼 몸 상태가 안좋아서 이번주는 쉬겠다, 이번 주에 시험기간이라 못쓴다 이런 핑계는 안받고 벌금으로 증명합니다.\n"
+        "6. 취업이나 프로젝트로 인한 탈퇴는 자유롭게 받되, 탈퇴 후 다시 도전하려면 가입비 만원(신규 가입은 면제)\n"
         "\n"
         "🎈 기타\n"
-        "참여하고 싶은 사람은 말해주면 바로 같이 참여 ㄱㄱ\n"
-        "현재 티스토리, Velog 기반으로 세팅되어 있으나, 다른 플랫폼(Medium, 네이버 블로그 등)을 사용하더라도 참여 의지만 있다면 봇이 인식할 수 있도록 수정할게요."
+        "- 참여하고 싶은 사람은 말해주면 바로 같이 참여 ㄱㄱ\n"
+        "- 현재 티스토리, Velog 기반으로 세팅되어 있으나, 다른 플랫폼(Medium, 네이버 블로그 등)을 사용하더라도 참여 의지만 있다면 봇이 인식할 수 있도록 수정할게요."
     )
 
 
 def rules_embed(reset_day: str, reset_time: str, penalty_amount: int, start_date_str: str, members_line: str) -> discord.Embed:
     """블로그 모임 규칙 Embed. 본문은 rules_text 그대로, 박스만 씌워 다른 명령어와 일관성 유지."""
     embed = discord.Embed(
-        title="📜 블로그 모임 규칙",
+        title="📜 블로깅을 하자!",
         description=rules_text(reset_day, reset_time, penalty_amount, start_date_str, members_line),
         color=COLOR_HELP,
         timestamp=get_kst_now(),
