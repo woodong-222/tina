@@ -1,4 +1,5 @@
 import asyncio
+import html
 import logging
 import ssl
 import feedparser
@@ -144,7 +145,7 @@ class RSSMonitor(commands.Cog):
                 logger.debug("이미 저장된 글 건너뜀: [%s] %s", member["discord_name"], link)
                 continue
 
-            title = entry.get("title", "제목 없음").strip()
+            title = html.unescape(entry.get("title", "제목 없음")).strip()
 
             try:
                 if entry.get("published_parsed"):
@@ -217,7 +218,7 @@ class RSSMonitor(commands.Cog):
                     if not link or await db.is_post_exists(link, member["id"]):
                         continue
 
-                    title = entry.get("title", "제목 없음").strip()
+                    title = html.unescape(entry.get("title", "제목 없음")).strip()
                     try:
                         if entry.get("published_parsed"):
                             utc_dt = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
