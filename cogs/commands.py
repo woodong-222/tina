@@ -256,7 +256,7 @@ class Commands(commands.Cog):
             return
 
         caller = interaction.user.display_name
-        content = f"📢 {caller}님이 블로그 크루를 호출했어요!\n{' '.join(mentions)}"
+        content = f"📢 {caller}님이 호출했어요!\n{' '.join(mentions)}"
         await interaction.response.send_message(
             content,
             allowed_mentions=discord.AllowedMentions(users=True),
