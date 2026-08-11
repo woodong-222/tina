@@ -231,6 +231,37 @@ class Commands(commands.Cog):
         embed = rules_embed(reset_day_str, reset_time_str, penalty_amount, start_str, members_line)
         await interaction.response.send_message(embed=embed)
 
+    @app_commands.command(name="전체태그", description="등록된 블로그 멤버 전체를 태그합니다")
+    @app_commands.guild_only()
+    async def tag_all(self, interaction: discord.Interaction):
+        guild_id = str(interaction.guild_id)
+        all_members = await db.get_all_members(guild_id)
+
+        seen = set()
+        mentions = []
+        for m in all_members:
+            did = m["discord_id"]
+            if did in seen:
+                continue
+            gm = interaction.guild.get_member(int(did)) if interaction.guild else None
+            if gm is None:
+                continue  # 서버에 없는(나간) 멤버는 제외
+            seen.add(did)
+            mentions.append(f"<@{did}>")
+
+        if not mentions:
+            await interaction.response.send_message(
+                "태그할 등록 멤버가 없어요.", ephemeral=True
+            )
+            return
+
+        caller = interaction.user.display_name
+        content = f"📢 {caller}님이 블로그 크루를 호출했어요!\n{' '.join(mentions)}"
+        await interaction.response.send_message(
+            content,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
     @app_commands.command(name="관리자도움말", description="관리자 전용 명령어 목록을 안내합니다")
     async def admin_help_command(self, interaction: discord.Interaction):
         guild_id = str(interaction.guild_id)
