@@ -73,6 +73,13 @@ async def init_db():
     await _migrate_post_ai_columns_if_needed()
 
 
+async def close_db():
+    global _pool
+    if _pool is not None:
+        await _pool.close()
+        _pool = None
+
+
 async def _migrate_settled_at_if_needed():
     """settled_at 컬럼 없는 기존 DB에 컬럼 추가 (최초 1회)"""
     async with _pool.acquire() as conn:

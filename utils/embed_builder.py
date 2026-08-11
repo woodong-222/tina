@@ -376,6 +376,18 @@ def rules_embed(reset_day: str, reset_time: str, penalty_amount: int, start_date
     return embed
 
 
+def announce_embed(message: str, title: str = "📢 공지") -> discord.Embed:
+    """터미널에서 발송하는 공지 Embed. 본문은 message 그대로."""
+    embed = discord.Embed(
+        title=title,
+        description=message,
+        color=COLOR_INFO,
+        timestamp=get_kst_now(),
+    )
+    embed.set_footer(text="티나 • 공지")
+    return embed
+
+
 def help_embed(reset_day: str = "월요일", reset_time: str = "09:00", remind_day: str = "일요일") -> discord.Embed:
     """일반 도움말 Embed"""
     embed = discord.Embed(
