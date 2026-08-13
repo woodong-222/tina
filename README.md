@@ -46,6 +46,10 @@ docker compose up -d --build
 ```bash
 docker compose exec tina python -m scripts.announce <길드ID> "메시지" ["제목"]
 ```
+임베드 없이 평문으로 말하게 합니다. (멘션 허용)
+```bash
+docker compose exec tina python -m scripts.say <길드ID> "메시지"
+```
 
 ## 자동 알림 기능
 - **블로그 감지**: 설정된 간격마다 새 글을 확인하여 자동으로 알림을 보냅니다.
