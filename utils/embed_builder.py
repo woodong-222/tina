@@ -130,7 +130,7 @@ def new_post_embed(
 ) -> discord.Embed:
     """새 블로그 글 알림 Embed"""
     embed = discord.Embed(
-        title="새 블로그 글이 올라왔어요!",
+        title=f"{author_name}님의 블로그 글이 올라왔어요!",
         description="읽고 나서 댓글 하나씩 꼭 달아주세요!\n글쓴이에게 큰 힘이 된답니다 💬",
         color=COLOR_INFO,
         timestamp=get_kst_now()
