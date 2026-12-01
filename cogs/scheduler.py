@@ -191,7 +191,10 @@ class Scheduler(commands.Cog):
             streaks[did] = current
 
         best = await self._get_report_best_post(guild_id, week_start, week_end)
-        embed = weekly_report_embed(week_start, week_end, member_stats, penalty_amount, is_paused, best_post=best, streaks=streaks)
+        embed = weekly_report_embed(
+            week_start, week_end, member_stats,
+            is_paused=is_paused, best_post=best, streaks=streaks,
+        )
         mentions = " ".join(f"<@{s['discord_id']}>" for s in member_stats)
         try:
             await channel.send(content=mentions or None, embed=embed)

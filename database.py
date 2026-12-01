@@ -37,6 +37,7 @@ async def init_db():
                 summary TEXT,
                 tags TEXT,
                 score INTEGER,
+                recommendation_reason TEXT,
                 UNIQUE(member_id, link)
             )
         """)
@@ -94,18 +95,15 @@ async def _migrate_settled_at_if_needed():
 
 
 async def _migrate_post_ai_columns_if_needed():
-    """posts 테이블에 AI 요약/태그/점수 컬럼 추가 (최초 1회)"""
+    """posts 테이블에 AI 분석 결과 컬럼을 누락 없이 추가."""
     async with _pool.acquire() as conn:
-        exists = await conn.fetchval(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
-            "WHERE table_name='posts' AND column_name='score')"
-        )
-        if exists:
-            return
         await conn.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS summary TEXT")
         await conn.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS tags TEXT")
         await conn.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS score INTEGER")
-        logger.info("posts 테이블 AI 컬럼(summary/tags/score) 마이그레이션 완료")
+        await conn.execute(
+            "ALTER TABLE posts ADD COLUMN IF NOT EXISTS recommendation_reason TEXT"
+        )
+        logger.info("posts 테이블 AI 분석 컬럼 마이그레이션 완료")
 
 
 async def _migrate_platform_if_needed():
@@ -237,13 +235,14 @@ async def update_post_ai(
     summary: str,
     tags: str | None = None,
     score: int | None = None,
+    recommendation_reason: str | None = None,
 ) -> None:
     """저장된 글의 AI 분석 결과를 갱신."""
     async with _pool.acquire() as conn:
         await conn.execute(
-            "UPDATE posts SET summary = $1, tags = $2, score = $3 "
-            "WHERE member_id = $4 AND link = $5",
-            summary, tags, score, member_id, link,
+            "UPDATE posts SET summary = $1, tags = $2, score = $3, "
+            "recommendation_reason = $4 WHERE member_id = $5 AND link = $6",
+            summary, tags, score, recommendation_reason, member_id, link,
         )
 
 

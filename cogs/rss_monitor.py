@@ -240,6 +240,7 @@ class RSSMonitor(commands.Cog):
                     await db.update_post_ai(
                         member["id"], link, result["summary"],
                         ",".join(tags) if tags else None, result["score"],
+                        result.get("recommendation_reason"),
                     )
                 except Exception as e:
                     logger.warning(

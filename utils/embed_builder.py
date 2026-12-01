@@ -1,4 +1,8 @@
+from datetime import datetime
+from urllib.parse import quote
+
 import discord
+
 from utils.time_utils import format_date_range, get_kst_now
 
 _MAX_FIELD = 1024
@@ -23,12 +27,11 @@ COLOR_HELP = 0xFFB6C1     # 핑크색 (도움말)
 # 아이콘 체계
 _MEDALS = ("🥇", "🥈", "🥉")
 _ICON_WROTE = "🔹"   # 4위 이하 작성자(편수>0)
-_ICON_NONE = "🔴"    # 미작성(0편)
 _EMPTY_MSG = "아무도 없네요 저 티나랑 놀아주세요"
 
 
-def _rank_lines(member_stats: list[dict], *, with_penalty: bool) -> str:
-    """편수 내림차순 메달 순위 라인 생성. with_penalty=True면 0편에 '(벌금)' 접미."""
+def _rank_lines(member_stats: list[dict]) -> str:
+    """편수 내림차순 메달 순위 라인 생성."""
     if not member_stats:
         return _EMPTY_MSG
 
@@ -46,14 +49,10 @@ def _rank_lines(member_stats: list[dict], *, with_penalty: bool) -> str:
             group.append(ranked[i].get("discord_name", "알 수 없음"))
             i += 1
         names = ", ".join(f"**{n}**" for n in group)
-        if count > 0:
-            rank = seen + 1  # 동점자 그룹은 같은 등수 공유
-            icon = _MEDALS[rank - 1] if rank - 1 < len(_MEDALS) else _ICON_WROTE
-            lines.append(f"{icon} {names} — **{count}편**")
-            seen += len(group)
-        else:
-            suffix = " (벌금)" if with_penalty else ""
-            lines.append(f"{_ICON_NONE} {names} — **0편**{suffix}")
+        # seen은 동점자 그룹의 등수에서 1을 뺀 값이다.
+        medal = f"{_MEDALS[seen]} " if count > 0 and seen < len(_MEDALS) else ""
+        lines.append(f"{medal}{names} — **{count}편**")
+        seen += len(group)
     return "\n".join(lines)
 
 
@@ -105,18 +104,22 @@ def _tags_text(tags: list[str] | None) -> str | None:
 
 
 def _best_post_line(best_post: dict | None) -> str | None:
-    """'티나가 뽑은 글' 필드 값. 제목 링크(+태그). 점수는 표시하지 않음."""
+    """'티나가 뽑은 글' 필드 값. 제목 링크와 선정 이유를 표시."""
     if not best_post:
         return None
-    title = best_post.get("title") or "제목 없음"
-    link = best_post.get("link") or ""
-    line = f"[{title}]({link})"
-    tags = best_post.get("tags")
-    if tags:
-        tt = _tags_text([t for t in tags.split(",") if t])
-        if tt:
-            line += f"\n{tt}"
-    return line
+    title = (best_post.get("title") or "").strip() or "제목 없음"
+    title = title.replace("\\", "\\\\")
+    title = title.replace("[", "\\[").replace("]", "\\]")
+    if len(title) > 256:
+        title = title[:255] + "…"
+    link = quote(
+        best_post.get("link") or "",
+        safe=":/?#[]@!$&'*+,;=%",
+    )
+    reason = (best_post.get("recommendation_reason") or "").strip()[:120]
+    reason_line = f"\n{reason}" if reason else ""
+    linked = f"[{title}]({link}){reason_line}"
+    return linked if link and len(linked) <= _MAX_FIELD else f"{title}{reason_line}"
 
 
 def new_post_embed(
@@ -132,12 +135,11 @@ def new_post_embed(
 ) -> discord.Embed:
     """새 블로그 글 알림 Embed"""
     embed = discord.Embed(
-        title=f"{author_name}님의 블로그 글이 올라왔어요!",
-        description="읽고 나서 댓글 하나씩 꼭 달아주세요!\n글쓴이에게 큰 힘이 된답니다 💬",
+        title=(title.strip() or "제목 없음")[:256],
+        url=link,
         color=COLOR_INFO,
         timestamp=timestamp or get_kst_now()
     )
-    embed.add_field(name="제목", value=_truncate_field(f"[{title}]({link})"), inline=False)
     embed.add_field(name="작성자", value=author_name, inline=True)
     embed.add_field(name="발행일", value=published_at, inline=True)
 
@@ -177,7 +179,6 @@ def weekly_report_embed(
     week_start: str,
     week_end: str,
     member_stats: list[dict],
-    penalty_amount: int,
     is_paused: bool = False,
     best_post: dict | None = None,
     streaks: dict | None = None,
@@ -185,45 +186,64 @@ def weekly_report_embed(
     """주간 리포트 Embed"""
     embed = discord.Embed(
         title=f"📊 주간 블로그 리포트 ({format_date_range(week_start, week_end)})",
-        description="지난 한 주 동안 다들 고생 많으셨어요! 이번 주 최종 순위를 확인해볼게요.",
         color=COLOR_INFO,
         timestamp=get_kst_now()
     )
 
-    embed.add_field(
-        name="✍️ 작성 순위",
-        value=_truncate_field(_rank_lines(member_stats, with_penalty=not is_paused)),
-        inline=False,
+    streaks = streaks or {}
+    ranked = sorted(
+        (
+            (stat["post_count"], streaks.get(str(stat["discord_id"]), 0), stat)
+            for stat in member_stats
+            if stat["post_count"] > 0
+        ),
+        key=lambda item: (-item[0], -item[1], str(item[2]["discord_id"])),
     )
+    lines = []
+    previous_count = None
+    rank = 0
+    for position, (count, streak, stat) in enumerate(ranked, 1):
+        if count != previous_count:
+            rank = position
+            previous_count = count
+        medal = f"{_MEDALS[rank - 1]} " if rank <= len(_MEDALS) else ""
+        name = stat.get("discord_name", "알 수 없음")
+        streak_text = f" · {streak}주 연속" if streak >= 2 else ""
+        lines.append(f"{medal}**{name}** — **{count}편**{streak_text}")
 
-    names = {str(s["discord_id"]): s.get("discord_name", "알 수 없음") for s in member_stats}
-    penalty_members = [
+    if lines or not member_stats:
+        embed.add_field(
+            name="✍️ 이번 주 작성 현황",
+            value=_truncate_field("\n".join(lines) or _EMPTY_MSG),
+            inline=False,
+        )
+
+    non_writers = [
         f"**{stat.get('discord_name', '알 수 없음')}**"
         for stat in member_stats
-        if stat["post_count"] == 0 and not is_paused
+        if stat["post_count"] == 0
     ]
+    if non_writers:
+        embed.add_field(
+            name="미작성" if is_paused else "💰 미작성",
+            value=_truncate_field(f"{', '.join(non_writers)} — **0편**"),
+            inline=False,
+        )
 
     if is_paused:
-        embed.add_field(name="​\n벌금 정지", value="이번 주는 벌금이 정지되었어요.", inline=False)
-    elif penalty_members:
         embed.add_field(
-            name=f"​\n💰 벌금 대상 ({penalty_amount:,}원)",
-            value=_truncate_field(", ".join(penalty_members)),
-            inline=False
+            name="벌금 정지",
+            value="이번 주는 벌금이 정지되었어요.",
+            inline=False,
         )
 
     best_line = _best_post_line(best_post)
     if best_line:
-        embed.add_field(name="​\n🏆 티나가 뽑은 이번 주의 글", value=_truncate_field(best_line), inline=False)
-
-    if streaks:
-        streak_items = sorted(
-            ((did, c) for did, c in streaks.items() if c >= 2),
-            key=lambda x: x[1], reverse=True,
+        embed.add_field(
+            name="🏆 티나가 뽑은 이번 주의 글",
+            value=best_line,
+            inline=False,
         )
-        if streak_items:
-            lines = [f"🔥 **{names.get(str(did), '알 수 없음')}** — **{c}주 연속**" for did, c in streak_items]
-            embed.add_field(name="​\n🔥 연속 작성 중", value=_truncate_field("\n".join(lines)), inline=False)
 
     embed.set_footer(text="티나 • 주간 리포트")
 
@@ -677,7 +697,7 @@ def monthly_report_embed(year: int, month: int, member_stats: list[dict], best_p
 
     embed.add_field(
         name="작성 순위",
-        value=_truncate_field(_rank_lines(member_stats, with_penalty=False)),
+        value=_truncate_field(_rank_lines(member_stats)),
         inline=False,
     )
 
