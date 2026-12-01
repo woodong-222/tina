@@ -185,7 +185,7 @@ def weekly_report_embed(
 ) -> discord.Embed:
     """주간 리포트 Embed"""
     embed = discord.Embed(
-        title=f"📊 주간 블로그 리포트 ({format_date_range(week_start, week_end)})",
+        title=f"주간 블로그 리포트 ({format_date_range(week_start, week_end)})",
         color=COLOR_INFO,
         timestamp=get_kst_now()
     )
@@ -285,7 +285,7 @@ def server_stats_embed(
 ) -> discord.Embed:
     """전체 서버 멤버 통계 Embed"""
     embed = discord.Embed(
-        title="📊 전체 멤버 블로그 통계",
+        title="전체 멤버 블로그 통계",
         description=f"우리 멤버들이 함께 작성한 포스팅 통계예요.\n\n이번 주: {week_range}\n이번 달: {month_range}",
         color=COLOR_ADMIN,
         timestamp=get_kst_now()
@@ -336,7 +336,7 @@ def stats_embed(
 def status_embed(week_start: str, week_end: str, member_stats: list[dict]) -> discord.Embed:
     """이번 주 현황 Embed"""
     embed = discord.Embed(
-        title=f"📊 이번 주 현황 ({format_date_range(week_start, week_end)})",
+        title=f"이번 주 현황 ({format_date_range(week_start, week_end)})",
         description="이번 주 블로그 작성 현황이에요.",
         color=COLOR_SUCCESS,
         timestamp=get_kst_now()
@@ -391,7 +391,7 @@ def rules_text(reset_day: str, reset_time: str, penalty_amount: int, start_date_
 def rules_embed(reset_day: str, reset_time: str, penalty_amount: int, start_date_str: str, members_line: str) -> discord.Embed:
     """블로그 모임 규칙 Embed. 본문은 rules_text 그대로, 박스만 씌워 다른 명령어와 일관성 유지."""
     embed = discord.Embed(
-        title="📜 블로깅을 하자!",
+        title="블로깅을 하자!",
         description=rules_text(reset_day, reset_time, penalty_amount, start_date_str, members_line),
         color=COLOR_HELP,
         timestamp=get_kst_now(),
@@ -400,7 +400,7 @@ def rules_embed(reset_day: str, reset_time: str, penalty_amount: int, start_date
     return embed
 
 
-def announce_embed(message: str, title: str = "📢 공지") -> discord.Embed:
+def announce_embed(message: str, title: str = "공지") -> discord.Embed:
     """터미널에서 발송하는 공지 Embed. 본문은 message 그대로."""
     embed = discord.Embed(
         title=title,
@@ -415,7 +415,7 @@ def announce_embed(message: str, title: str = "📢 공지") -> discord.Embed:
 def help_embed(reset_day: str = "월요일", reset_time: str = "09:00", remind_day: str = "일요일") -> discord.Embed:
     """일반 도움말 Embed"""
     embed = discord.Embed(
-        title="📖 티나 도움말",
+        title="티나 도움말",
         description=f"티나는 여러분들의 블로그 활동을 응원해요! 화이팅! 💖\n\n이 서버는 매주 **{reset_day} {reset_time}**에 주간 정산이 진행됩니다.\n",
         color=COLOR_HELP,
         timestamp=get_kst_now()
@@ -460,7 +460,7 @@ def help_embed(reset_day: str = "월요일", reset_time: str = "09:00", remind_d
 def admin_help_embed(reset_day: str = "월요일", reset_time: str = "09:00", remind_day: str = "일요일") -> discord.Embed:
     """관리자 도움말 Embed"""
     embed = discord.Embed(
-        title="🔧 티나 관리자 도움말",
+        title="티나 관리자 도움말",
         description="관리자 전용 명령어 목록이에요.",
         color=COLOR_ADMIN,
         timestamp=get_kst_now()
@@ -654,7 +654,7 @@ def error_embed(description: str) -> discord.Embed:
 def settings_changed_embed(actor_name: str, detail: str) -> discord.Embed:
     """설정 변경 전체 공지 Embed"""
     embed = discord.Embed(
-        title="⚙️ 설정이 변경되었어요",
+        title="설정이 변경되었어요",
         description=detail,
         color=COLOR_ADMIN,
         timestamp=get_kst_now()
@@ -689,7 +689,7 @@ def register_success_embed(
 def monthly_report_embed(year: int, month: int, member_stats: list[dict], best_post: dict | None = None) -> discord.Embed:
     """월간 리포트 Embed"""
     embed = discord.Embed(
-        title=f"🏆 {year}년 {month}월 월간 블로그 리포트",
+        title=f"{year}년 {month}월 월간 블로그 리포트",
         description="지난 한 달 동안 모두 고생 많으셨어요! 이번 달 최종 순위를 확인해볼게요.",
         color=COLOR_INFO,
         timestamp=get_kst_now()
@@ -712,7 +712,7 @@ def monthly_report_embed(year: int, month: int, member_stats: list[dict], best_p
 def leaderboard_embed(entries: list[dict], streak_entries: list[dict] | None = None) -> discord.Embed:
     """명예의 전당 Embed. 한 주 최다 작성 + 최장 연속 스트릭 2섹션."""
     embed = discord.Embed(
-        title="🏆 명예의 전당",
+        title="명예의 전당",
         description="우리 서버의 자랑스러운 기록들이에요. 다들 대단해요!",
         color=COLOR_ADMIN,
         timestamp=get_kst_now()
@@ -746,7 +746,7 @@ def leaderboard_embed(entries: list[dict], streak_entries: list[dict] | None = N
 def streak_detail_embed(name: str, current: int, best: int, grid: list[bool]) -> discord.Embed:
     """개인 스트릭 상세 Embed. 최근 N주 잔디 그리드(🟩 작성 / ⬜ 미작성, 왼쪽 과거→오른쪽 최근)."""
     embed = discord.Embed(
-        title=f"📅 {name}님의 스트릭",
+        title=f"{name}님의 스트릭",
         description=f"🔥 현재 **{current}주 연속** ⭐ 최고 **{best}주**",
         color=COLOR_ADMIN,
         timestamp=get_kst_now()
@@ -764,7 +764,7 @@ def streak_detail_embed(name: str, current: int, best: int, grid: list[bool]) ->
 def streak_embed(entries: list[dict]) -> discord.Embed:
     """연속 작성 스트릭 현황 Embed. entries: discord_name, current, best (current 내림차순 정렬됨)."""
     embed = discord.Embed(
-        title="🔥 연속 작성 스트릭",
+        title="연속 작성 스트릭",
         description="한 주도 빠지지 않고 꾸준히 작성 중인 멤버들이에요!",
         color=COLOR_ADMIN,
         timestamp=get_kst_now()
@@ -791,7 +791,7 @@ def streak_embed(entries: list[dict]) -> discord.Embed:
 def remind_dm_embed(guild_name: str, reset_day: str, reset_time: str) -> discord.Embed:
     """마감 임박 개인 DM 리마인드 Embed"""
     embed = discord.Embed(
-        title="⏰ 블로그 마감 리마인드!",
+        title="블로그 마감 리마인드!",
         description=(
             f"**{guild_name}** 서버 알림이에요.\n"
             f"이번 주 아직 글을 안 쓰셨어요! 마감은 **{reset_day} {reset_time}**예요.\n"

@@ -22,7 +22,7 @@ def main() -> None:
     parser.add_argument("guild_id", help="대상 서버(길드) ID")
     parser.add_argument("message", help="공지 본문")
     parser.add_argument(
-        "title", nargs="?", default="📢 공지", help="공지 제목 (기본: 📢 공지)"
+        "title", nargs="?", default="공지", help="공지 제목 (기본: 공지)"
     )
     args = parser.parse_args()
 

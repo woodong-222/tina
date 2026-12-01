@@ -23,7 +23,7 @@ class Settings(commands.Cog):
 
         guild_id = str(interaction.guild_id)
         embed = info_embed(
-            "⚙️ 티나 설정",
+            "티나 설정",
             "아래 메뉴에서 설정할 항목을 선택해주세요.\n(이 메시지는 나에게만 보이며 잠시 후 만료됩니다)",
             color=COLOR_ADMIN,
         )
