@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 _ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
 _MAX_CONTENT_CHARS = 6000
+_MAX_ATTEMPTS = 2
 
 _PROMPT_TEMPLATE = (
     "다음 블로그 글을 분석해서 JSON으로만 답해 주세요.\n"
@@ -21,7 +22,7 @@ _PROMPT_TEMPLATE = (
 
 
 async def summarize(title: str, content: str) -> dict | None:
-    """Gemini로 블로그 본문을 분석. {'summary','tags','score'} 반환. 비활성/실패 시 None (재시도 없음)."""
+    """Gemini로 본문을 분석. 일시적 요청 실패는 한 번 재시도하고 최종 실패 시 None 반환."""
     if not Config.GEMINI_API_KEY:
         return None
 
@@ -41,26 +42,52 @@ async def summarize(title: str, content: str) -> dict | None:
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.3,
-            # maxOutputTokens는 thinking+출력 합산 예산(Gemini 3.x) → 넉넉히
-            "maxOutputTokens": 2048,
-            # 3.x는 thinking 완전 비활성 불가 → 최소 수준으로
             "thinkingConfig": {"thinkingLevel": "low"},
             "responseMimeType": "application/json",
+            "responseJsonSchema": {
+                "type": "object",
+                "properties": {
+                    "summary": {"type": "string"},
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 2,
+                        "maxItems": 3,
+                    },
+                    "score": {"type": "integer", "minimum": 0, "maximum": 100},
+                },
+                "required": ["summary", "tags", "score"],
+            },
         },
     }
 
     try:
         async with aiohttp.ClientSession(timeout=_TIMEOUT) as session:
-            async with session.post(url, headers=headers, json=payload) as resp:
-                if resp.status != 200:
-                    logger.warning("Gemini 분석 HTTP %d", resp.status)
+            for attempt in range(1, _MAX_ATTEMPTS + 1):
+                try:
+                    async with session.post(url, headers=headers, json=payload) as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            break
+                        if resp.status != 429 and resp.status < 500:
+                            logger.warning("Gemini 분석 HTTP %d", resp.status)
+                            return None
+                        logger.warning(
+                            "Gemini 분석 HTTP %d (시도 %d/%d)",
+                            resp.status, attempt, _MAX_ATTEMPTS,
+                        )
+                except (aiohttp.ClientConnectionError, TimeoutError) as e:
+                    logger.warning(
+                        "Gemini 분석 요청 실패 (시도 %d/%d): %s",
+                        attempt, _MAX_ATTEMPTS, e,
+                    )
+
+                if attempt == _MAX_ATTEMPTS:
                     return None
-                data = await resp.json()
 
         text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
         return _parse_result(text)
-    except (aiohttp.ClientError, TimeoutError) as e:
+    except aiohttp.ClientError as e:
         logger.warning("Gemini 분석 요청 실패: %s", e)
         return None
     except (KeyError, IndexError, TypeError) as e:

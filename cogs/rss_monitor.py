@@ -26,6 +26,8 @@ FEED_MAX_RETRIES = 2
 class RSSMonitor(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._summary_tasks: dict[asyncio.Task[None], tuple[str, str]] = {}
+        self._summary_semaphore = asyncio.Semaphore(3)
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -40,6 +42,17 @@ class RSSMonitor(commands.Cog):
 
     def cog_unload(self):
         self.poll_rss.cancel()
+        for task in self._summary_tasks:
+            task.cancel()
+
+    async def wait_for_summaries(self, guild_id: str, start: str, end: str) -> None:
+        """집계 대상 글 중 진행 중인 AI 요약 작업이 끝날 때까지 대기."""
+        pending = [
+            task for task, (task_guild_id, published_at) in self._summary_tasks.items()
+            if task_guild_id == guild_id and start <= published_at <= end
+        ]
+        if pending:
+            await asyncio.wait(pending)
 
     async def _resolve_channel(self, guild_id: str) -> discord.TextChannel | None:
         """알림 채널 반환. 설정된 채널이 없거나 삭제됐으면 position 순 첫 번째 채널로 폴백."""
@@ -156,36 +169,35 @@ class RSSMonitor(commands.Cog):
             except Exception:
                 published_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
 
-            content = extract_entry_content(entry)
-            result = await summarize(title, content) if content else None
-            summary = result["summary"] if result else None
-            tags = result["tags"] if result else None
-            score = result["score"] if result else None
-
             saved = await db.add_post(
                 member_id=member["id"],
                 title=title,
                 link=link,
                 published_at=published_str,
-                summary=summary,
-                tags=",".join(tags) if tags else None,
-                score=score,
             )
 
             if saved:
                 gm = channel.guild.get_member(int(member["discord_id"]))
                 author_display = gm.display_name if gm else member["discord_name"]
-                summary_failed = bool(Config.GEMINI_API_KEY) and bool(content) and result is None
+                content = extract_entry_content(entry)
+                should_summarize = bool(Config.GEMINI_API_KEY) and bool(content)
                 embed = new_post_embed(
                     author_name=author_display,
                     title=title,
                     link=link,
                     published_at=published_str,
-                    summary=summary,
-                    tags=tags,
-                    summary_failed=summary_failed,
+                    summary_pending=should_summarize,
                 )
-                await channel.send(embed=embed)
+                message = await channel.send(embed=embed)
+                if should_summarize:
+                    task = asyncio.create_task(
+                        self._complete_summary(
+                            member, message, title, link, published_str, content,
+                            author_display, embed.timestamp,
+                        )
+                    )
+                    self._summary_tasks[task] = (str(channel.guild.id), published_str)
+                    task.add_done_callback(self._summary_tasks.pop)
                 logger.info("새 글 감지: [%s] %s", member["discord_name"], title)
                 new_count += 1
 
@@ -207,50 +219,46 @@ class RSSMonitor(commands.Cog):
         for member in members:
             try:
                 logger.debug("수동 폴링 중: [%s] %s", member["discord_name"], member["rss_url"])
-                feed = await self._fetch_feed(member["rss_url"], member["discord_name"])
-                if feed is None:
-                    continue
-                is_velog = "v2.velog.io" in member["rss_url"]
-                for entry in feed.entries:
-                    raw = entry.get("link", "").strip()
-                    link = unquote(raw) if is_velog else raw
-                    if not link or await db.is_post_exists(link, member["id"]):
-                        continue
-
-                    title = html.unescape(entry.get("title", "제목 없음")).strip()
-                    try:
-                        if entry.get("published_parsed"):
-                            utc_dt = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
-                            published_str = utc_dt.astimezone(KST).strftime("%Y-%m-%d %H:%M:%S")
-                        else:
-                            published_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
-                    except Exception:
-                        published_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
-
-                    content = extract_entry_content(entry)
-                    result = await summarize(title, content) if content else None
-                    summary = result["summary"] if result else None
-                    tags = result["tags"] if result else None
-                    score = result["score"] if result else None
-
-                    saved = await db.add_post(
-                        member["id"], title, link, published_str,
-                        summary=summary, tags=",".join(tags) if tags else None, score=score,
-                    )
-                    if saved:
-                        gm = channel.guild.get_member(int(member["discord_id"]))
-                        author_display = gm.display_name if gm else member["discord_name"]
-                        summary_failed = bool(Config.GEMINI_API_KEY) and bool(content) and result is None
-                        embed = new_post_embed(
-                            author_display, title, link, published_str,
-                            summary=summary, tags=tags, summary_failed=summary_failed,
-                        )
-                        await channel.send(embed=embed)
-                        new_count += 1
+                new_count += await self._check_feed(member, channel)
             except Exception as e:
                 logger.error("수동 폴링 실패 [%s]: %s", member["discord_name"], e)
 
         return new_count
+
+    async def _complete_summary(
+        self, member: dict, message: discord.Message, title: str, link: str,
+        published_at: str, content: str, author_display: str, timestamp: datetime,
+    ):
+        """AI 분석을 완료하고 저장한 뒤 처음 보낸 알림을 수정."""
+        try:
+            async with self._summary_semaphore:
+                result = await summarize(title, content)
+
+            if result:
+                tags = result["tags"]
+                try:
+                    await db.update_post_ai(
+                        member["id"], link, result["summary"],
+                        ",".join(tags) if tags else None, result["score"],
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "AI 요약 DB 저장 실패 [%s] %s: %s",
+                        member["discord_name"], title, e,
+                    )
+                embed = new_post_embed(
+                    author_display, title, link, published_at,
+                    summary=result["summary"], tags=tags, timestamp=timestamp,
+                )
+            else:
+                embed = new_post_embed(
+                    author_display, title, link, published_at,
+                    summary_failed=True, timestamp=timestamp,
+                )
+
+            await message.edit(embed=embed)
+        except Exception as e:
+            logger.warning("AI 요약 완료 처리 실패 [%s] %s: %s", member["discord_name"], title, e)
 
     async def _log_initial_state(self):
         """현재 DB에 등록된 서버와 멤버 현황을 로그로 출력"""

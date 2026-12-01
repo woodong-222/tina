@@ -127,26 +127,30 @@ def new_post_embed(
     summary: str | None = None,
     tags: list[str] | None = None,
     summary_failed: bool = False,
+    summary_pending: bool = False,
+    timestamp: datetime | None = None,
 ) -> discord.Embed:
     """새 블로그 글 알림 Embed"""
     embed = discord.Embed(
         title=f"{author_name}님의 블로그 글이 올라왔어요!",
         description="읽고 나서 댓글 하나씩 꼭 달아주세요!\n글쓴이에게 큰 힘이 된답니다 💬",
         color=COLOR_INFO,
-        timestamp=get_kst_now()
+        timestamp=timestamp or get_kst_now()
     )
     embed.add_field(name="제목", value=_truncate_field(f"[{title}]({link})"), inline=False)
     embed.add_field(name="작성자", value=author_name, inline=True)
     embed.add_field(name="발행일", value=published_at, inline=True)
 
+    if summary:
+        embed.add_field(name="내용", value=_truncate_field(summary), inline=False)
+    elif summary_pending:
+        embed.add_field(name="내용", value="AI 요약을 생성 중이에요…", inline=False)
+    elif summary_failed:
+        embed.add_field(name="내용", value="AI 요약을 불러오지 못했어요.", inline=False)
+
     tag_text = _tags_text(tags)
     if tag_text:
-        embed.add_field(name="태그", value=_truncate_field(tag_text), inline=False)
-
-    if summary:
-        embed.add_field(name="내용 요약", value=_truncate_field(summary), inline=False)
-    elif summary_failed:
-        embed.add_field(name="내용 요약", value="요약을 생성하지 못했어요.", inline=False)
+        embed.add_field(name="\u200b", value=_truncate_field(tag_text), inline=False)
 
     embed.set_footer(text="티나 • 블로그 포스팅 알림")
 

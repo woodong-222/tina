@@ -94,6 +94,12 @@ class Scheduler(commands.Cog):
             except Exception as e:
                 logger.error("메인 스케줄러 오류 [Guild: %s]: %s", guild_id, e)
 
+    async def _get_report_best_post(self, guild_id: str, start: str, end: str) -> dict | None:
+        rss_monitor = self.bot.get_cog("RSSMonitor")
+        if rss_monitor is not None:
+            await rss_monitor.wait_for_summaries(guild_id, start, end)
+        return await db.get_top_scored_post(guild_id, start, end)
+
     async def _send_weekly_report(self, guild_id: str, r_day: int, r_hour: int, r_min: int):
         channel = await self._resolve_channel(guild_id)
         if not channel:
@@ -184,7 +190,7 @@ class Scheduler(commands.Cog):
                 await db.upsert_streak(guild_id, did, current, best_streak, week_start)
             streaks[did] = current
 
-        best = await db.get_top_scored_post(guild_id, week_start, week_end)
+        best = await self._get_report_best_post(guild_id, week_start, week_end)
         embed = weekly_report_embed(week_start, week_end, member_stats, penalty_amount, is_paused, best_post=best, streaks=streaks)
         mentions = " ".join(f"<@{s['discord_id']}>" for s in member_stats)
         try:
@@ -355,7 +361,7 @@ class Scheduler(commands.Cog):
             stats_by_discord[did]["post_count"] += count
         member_stats = list(stats_by_discord.values())
 
-        best = await db.get_top_scored_post(guild_id, month_start, month_end)
+        best = await self._get_report_best_post(guild_id, month_start, month_end)
         embed = monthly_report_embed(prev_year, prev_month, member_stats, best_post=best)
         mentions = " ".join(f"<@{s['discord_id']}>" for s in member_stats)
         try:

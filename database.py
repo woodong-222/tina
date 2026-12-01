@@ -231,6 +231,22 @@ async def add_post(member_id: int, title: str, link: str, published_at: str, is_
         return False
 
 
+async def update_post_ai(
+    member_id: int,
+    link: str,
+    summary: str,
+    tags: str | None = None,
+    score: int | None = None,
+) -> None:
+    """저장된 글의 AI 분석 결과를 갱신."""
+    async with _pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE posts SET summary = $1, tags = $2, score = $3 "
+            "WHERE member_id = $4 AND link = $5",
+            summary, tags, score, member_id, link,
+        )
+
+
 async def get_top_scored_post(guild_id: str, start_date: str, end_date: str) -> dict | None:
     """해당 guild 멤버들의 posts 중 기간 내 score 최고 1건(동점 시 최신). 점수 있는 글만."""
     async with _pool.acquire() as conn:

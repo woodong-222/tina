@@ -1,0 +1,103 @@
+import asyncio
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from cogs import rss_monitor
+from utils.embed_builder import new_post_embed
+
+
+class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
+    def test_summary_precedes_unlabelled_hashtags(self):
+        embed = new_post_embed(
+            "작성자", "제목", "https://example.com/post", "2026-11-30 10:00:00",
+            summary="요약 본문", tags=["파이썬", "디스코드"],
+        )
+        fields = embed.fields
+        self.assertEqual(fields[-2].name, "내용")
+        self.assertEqual(fields[-2].value, "요약 본문")
+        self.assertIn(fields[-1].name, ("", "\u200b"))
+        self.assertEqual(fields[-1].value, "#파이썬 #디스코드")
+
+    async def test_manual_poll_sends_before_summary_and_edits_original_message(self):
+        await self.check_notification(manual=True, api_key="test-key", success=True)
+
+    async def test_automatic_poll_edits_failed_summary_status(self):
+        await self.check_notification(manual=False, api_key="test-key", success=False)
+
+    async def test_automatic_poll_sends_without_pending_status_when_ai_is_disabled(self):
+        await self.check_notification(manual=False, api_key="", success=False)
+
+    async def test_automatic_poll_sends_without_pending_status_when_body_is_missing(self):
+        await self.check_notification(manual=False, api_key="test-key", success=False, body="")
+
+    async def check_notification(self, *, manual, api_key, success, body="본문"):
+        monitor = rss_monitor.RSSMonitor(Mock())
+        self.addCleanup(monitor.cog_unload)
+        member = {
+            "id": 1, "discord_id": "2", "discord_name": "작성자",
+            "rss_url": "https://example.com/rss",
+        }
+        entry = {
+            "title": "제목", "link": "https://example.com/post", "summary": body,
+        }
+        message = SimpleNamespace(edit=AsyncMock())
+        channel = Mock(send=AsyncMock(return_value=message))
+        channel.guild.get_member.return_value = None
+        monitor._fetch_feed = AsyncMock(return_value=SimpleNamespace(bozo=False, entries=[entry]))
+        monitor._resolve_channel = AsyncMock(return_value=channel)
+        update_post_ai = AsyncMock()
+        release_summary = asyncio.Event()
+        edited = asyncio.Event()
+
+        async def summarize(title, content):
+            channel.send.assert_awaited_once()
+            await release_summary.wait()
+            if success:
+                return {"summary": "요약 본문", "tags": ["파이썬"], "score": 90}
+            return None
+
+        async def edit(**kwargs):
+            if success:
+                update_post_ai.assert_awaited_once()
+            else:
+                update_post_ai.assert_not_awaited()
+            edited.set()
+
+        summarize_mock = AsyncMock(side_effect=summarize)
+        message.edit.side_effect = edit
+        with (
+            patch.object(rss_monitor.Config, "GEMINI_API_KEY", api_key),
+            patch.object(rss_monitor.db, "get_all_members", AsyncMock(return_value=[member])),
+            patch.object(rss_monitor.db, "is_post_exists", AsyncMock(return_value=False)),
+            patch.object(rss_monitor.db, "add_post", AsyncMock(return_value=True)),
+            patch.object(rss_monitor.db, "update_post_ai", update_post_ai, create=True),
+            patch.object(rss_monitor, "summarize", summarize_mock),
+        ):
+            poll = monitor.manual_poll("3") if manual else monitor._check_feed(member, channel)
+            self.assertEqual(await asyncio.wait_for(poll, timeout=2), 1)
+            channel.send.assert_awaited_once()
+            if not api_key or not body:
+                self.assertNotIn("내용", [field.name for field in channel.send.await_args.kwargs["embed"].fields])
+                message.edit.assert_not_awaited()
+                update_post_ai.assert_not_awaited()
+                summarize_mock.assert_not_awaited()
+                return
+            initial = channel.send.await_args.kwargs["embed"]
+            self.assertEqual(initial.fields[-1].name, "내용")
+            self.assertIn("생성 중", initial.fields[-1].value)
+            message.edit.assert_not_awaited()
+            release_summary.set()
+            await asyncio.wait_for(edited.wait(), timeout=2)
+
+        channel.send.assert_awaited_once()
+        summarize_mock.assert_awaited_once_with("제목", "본문")
+        message.edit.assert_awaited_once()
+        final = message.edit.await_args.kwargs["embed"]
+        if success:
+            self.assertEqual(final.fields[-2].value, "요약 본문")
+            self.assertEqual(final.fields[-1].value, "#파이썬")
+        else:
+            self.assertEqual(final.fields[-1].name, "내용")
+            self.assertIn("불러오지 못했어요", final.fields[-1].value)
+        self.assertEqual(final.timestamp, initial.timestamp)
