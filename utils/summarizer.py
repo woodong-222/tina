@@ -1,5 +1,9 @@
 import json
 import logging
+from asyncio import sleep, timeout
+from random import uniform
+from time import monotonic
+
 import aiohttp
 
 from config import Config
@@ -8,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 _ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
+_TOTAL_TIMEOUT = 55
 _MAX_ATTEMPTS = 2
 
 _PROMPT_TEMPLATE = (
@@ -33,7 +38,7 @@ _PROMPT_TEMPLATE = (
 
 
 async def summarize(title: str, content: str) -> dict | None:
-    """Gemini로 본문을 분석. 일시적 요청 실패는 한 번 재시도하고 최종 실패 시 None 반환."""
+    """Gemini로 본문을 분석. 일시적 오류는 재시도한 뒤 백업 모델을 순서대로 호출."""
     if not Config.GEMINI_API_KEY:
         return None
 
@@ -42,7 +47,13 @@ async def summarize(title: str, content: str) -> dict | None:
         return None
 
     prompt = _PROMPT_TEMPLATE.format(title=title or "제목 없음", content=content)
-    url = _ENDPOINT.format(model=Config.GEMINI_MODEL)
+    primary = Config.GEMINI_MODEL
+    attempts = [
+        (primary, attempt, _MAX_ATTEMPTS) for attempt in range(1, _MAX_ATTEMPTS + 1)
+    ]
+    attempts.extend((model, 1, 1) for model in Config.GEMINI_FALLBACK_MODELS)
+    post_context = f"{(title or '제목 없음')[:160]!r} (본문 {len(content)}자)"
+    log_context = f"[{primary}] {post_context}"
     headers = {
         "x-goog-api-key": Config.GEMINI_API_KEY,
         "Content-Type": "application/json",
@@ -70,61 +81,92 @@ async def summarize(title: str, content: str) -> dict | None:
         },
     }
 
+    data = None
+    candidate = None
     try:
-        async with aiohttp.ClientSession(timeout=_TIMEOUT) as session:
-            for attempt in range(1, _MAX_ATTEMPTS + 1):
+        async with timeout(_TOTAL_TIMEOUT), aiohttp.ClientSession(timeout=_TIMEOUT) as session:
+            for index, (model, attempt, model_attempts) in enumerate(attempts):
+                url = _ENDPOINT.format(model=model)
+                log_context = f"[{model}] {post_context}"
+                started = monotonic()
+                retryable = True
                 try:
                     async with session.post(url, headers=headers, json=payload) as resp:
                         if resp.status == 200:
                             data = await resp.json()
                             break
-                        if resp.status != 429 and resp.status < 500:
-                            logger.warning("Gemini 분석 HTTP %d", resp.status)
-                            return None
-                        logger.warning(
-                            "Gemini 분석 HTTP %d (시도 %d/%d)",
-                            resp.status, attempt, _MAX_ATTEMPTS,
-                        )
-                except (aiohttp.ClientConnectionError, TimeoutError) as e:
-                    logger.warning(
-                        "Gemini 분석 요청 실패 (시도 %d/%d): %s",
-                        attempt, _MAX_ATTEMPTS, e,
-                    )
+                        failure = f"HTTP {resp.status}"
+                        retryable = resp.status == 429 or resp.status >= 500
+                except TimeoutError as e:
+                    failure = f"요청 시간 초과 ({type(e).__name__}, {_TIMEOUT.total}초 제한)"
+                except aiohttp.ClientConnectionError as e:
+                    failure = f"연결 오류 ({type(e).__name__})"
 
-                if attempt == _MAX_ATTEMPTS:
+                next_model = (
+                    attempts[index + 1][0] if retryable and index + 1 < len(attempts) else None
+                )
+                action = "최종 실패"
+                if next_model == model:
+                    action = "재시도"
+                elif next_model:
+                    action = f"백업 전환 → {next_model}"
+                logger.warning(
+                    "Gemini 분석 %s %s (시도 %d/%d, %.2f초): %s",
+                    action, log_context, attempt, model_attempts, monotonic() - started, failure,
+                )
+                if not next_model:
                     return None
+                if next_model == model:
+                    await sleep(uniform(1.0, 2.0))
 
-        text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        return _parse_result(text)
-    except aiohttp.ClientError as e:
-        logger.warning("Gemini 분석 요청 실패: %s", e)
+        candidate = data["candidates"][0]
+        text = candidate["content"]["parts"][0]["text"].strip()
+        result = _parse_result(text, log_context=log_context)
+        if result:
+            logger.info(
+                "Gemini 분석 성공 %s (시도 %d/%d, 마지막 요청 %.2f초, 점수=%s)",
+                log_context, attempt, model_attempts, monotonic() - started,
+                result["score"] if result["score"] is not None else "없음",
+            )
+        return result
+    except TimeoutError:
+        logger.warning(
+            "Gemini 분석 최종 실패 %s: 전체 요청 시간 초과 (%d초 제한)",
+            log_context, _TOTAL_TIMEOUT,
+        )
         return None
-    except (KeyError, IndexError, TypeError) as e:
-        finish = None
-        try:
-            finish = data["candidates"][0].get("finishReason")
-        except Exception:
-            pass
-        logger.warning("Gemini 분석 응답 파싱 실패: %s (finishReason=%s)", e, finish)
+    except aiohttp.ClientError as e:
+        logger.warning("Gemini 분석 최종 실패 %s: HTTP 클라이언트 오류 (%s)", log_context, type(e).__name__)
+        return None
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
+        finish = candidate.get("finishReason") if isinstance(candidate, dict) else None
+        feedback = data.get("promptFeedback") if isinstance(data, dict) else None
+        block = feedback.get("blockReason") if isinstance(feedback, dict) else None
+        logger.warning(
+            "Gemini 분석 최종 실패 %s: 응답 파싱 오류 (%s, finishReason=%s, blockReason=%s)",
+            log_context, type(e).__name__, finish, block,
+        )
         return None
     except Exception as e:
-        logger.warning("Gemini 분석 알 수 없는 오류: %s", e)
+        logger.warning("Gemini 분석 최종 실패 %s: 예기치 않은 오류 (%s)", log_context, type(e).__name__)
         return None
 
 
-def _parse_result(text: str) -> dict | None:
+def _parse_result(text: str, *, log_context: str = "") -> dict | None:
     """모델 JSON 텍스트를 검증된 dict로 변환. 실패 시 None."""
     try:
         obj = json.loads(text)
     except (json.JSONDecodeError, TypeError):
-        logger.warning("Gemini 분석 JSON 디코드 실패")
+        logger.warning("Gemini 분석 최종 실패 %s: 모델 출력이 올바른 JSON이 아님", log_context)
         return None
 
     if not isinstance(obj, dict):
+        logger.warning("Gemini 분석 최종 실패 %s: 모델 출력이 JSON 객체가 아님", log_context)
         return None
 
     summary = obj.get("summary")
     if not isinstance(summary, str) or not summary.strip():
+        logger.warning("Gemini 분석 최종 실패 %s: 요약이 비어 있거나 형식이 잘못됨", log_context)
         return None
     summary = summary.strip()
 
