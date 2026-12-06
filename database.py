@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 import asyncpg
 from config import Config
@@ -41,6 +41,9 @@ async def init_db():
                 score NUMERIC(4,1),
                 score_breakdown JSONB,
                 recommendation_reason TEXT,
+                summary_channel_id BIGINT,
+                summary_message_id BIGINT,
+                summary_retry_content TEXT,
                 UNIQUE(member_id, link)
             )
         """)
@@ -113,6 +116,16 @@ async def _migrate_post_ai_columns_if_needed():
         await conn.execute(
             "ALTER TABLE posts ADD COLUMN IF NOT EXISTS recommendation_reason TEXT"
         )
+        await conn.execute("""
+            ALTER TABLE posts
+                ADD COLUMN IF NOT EXISTS summary_channel_id BIGINT,
+                ADD COLUMN IF NOT EXISTS summary_message_id BIGINT,
+                ADD COLUMN IF NOT EXISTS summary_retry_content TEXT
+        """)
+        await conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS posts_summary_message_id_idx
+            ON posts (summary_message_id) WHERE summary_message_id IS NOT NULL
+        """)
         logger.info("posts 테이블 AI 분석 컬럼 마이그레이션 완료")
 
 
@@ -265,6 +278,94 @@ async def update_post_ai(
         )
 
 
+async def queue_summary_retry(
+    member_id: int, link: str, channel_id: int, message_id: int, content: str,
+) -> None:
+    """기존 Discord 알림과 재시도에 필요한 본문을 저장."""
+    async with _pool.acquire() as conn:
+        await conn.execute(
+            """UPDATE posts SET summary_channel_id = $3, summary_message_id = $4,
+                   summary_retry_content = $5
+               WHERE member_id = $1 AND link = $2 AND is_initial = 0
+                 AND summary_message_id IS NULL""",
+            member_id, link, channel_id, message_id, content,
+        )
+
+
+async def finish_summary_retry(member_id: int, link: str) -> None:
+    """재시도가 끝난 글의 큐 본문을 비우고 메시지 ID를 보존."""
+    async with _pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE posts SET summary_retry_content = NULL WHERE member_id = $1 AND link = $2",
+            member_id, link,
+        )
+
+
+async def get_summary_retries(guild_id: str, start: datetime, end: datetime) -> list[dict]:
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT p.*, m.discord_name, m.rss_url FROM posts p
+               JOIN members m ON m.id = p.member_id
+               WHERE m.guild_id = $1 AND p.is_initial = 0 AND p.summary_retry_content IS NOT NULL
+                 AND p.detected_at >= ($2::timestamptz AT TIME ZONE current_setting('TimeZone'))
+                 AND p.detected_at < ($3::timestamptz AT TIME ZONE current_setting('TimeZone'))
+               ORDER BY p.id DESC""",
+            guild_id, start, end,
+        )
+        return [dict(row) for row in rows]
+
+
+async def expire_summary_retries(guild_id: str, before: datetime) -> None:
+    """재시도 구간을 지난 글의 임시 본문을 비움."""
+    async with _pool.acquire() as conn:
+        await conn.execute(
+            """UPDATE posts AS p SET summary_retry_content = NULL
+               FROM members AS m
+               WHERE p.member_id = m.id AND m.guild_id = $1
+                 AND p.summary_retry_content IS NOT NULL
+                 AND p.detected_at < ($2::timestamptz AT TIME ZONE current_setting('TimeZone'))""",
+            guild_id, before,
+        )
+
+
+async def has_untracked_summary_posts(guild_id: str, start: datetime, end: datetime) -> bool:
+    async with _pool.acquire() as conn:
+        return await conn.fetchval(
+            """SELECT EXISTS (
+                   SELECT 1 FROM posts p JOIN members m ON m.id = p.member_id
+                   WHERE m.guild_id = $1 AND p.is_initial = 0 AND p.summary IS NULL
+                     AND p.summary_message_id IS NULL
+                     AND p.detected_at >= ($2::timestamptz AT TIME ZONE current_setting('TimeZone'))
+                     AND p.detected_at < ($3::timestamptz AT TIME ZONE current_setting('TimeZone'))
+               )""",
+            guild_id, start, end,
+        )
+
+
+async def queue_legacy_summary_retry(
+    guild_id: str, link: str, channel_id: int, message_id: int, start: datetime, end: datetime,
+) -> None:
+    """기존 Discord 알림을 그 알림에 해당하는 미추적 글 하나에만 연결."""
+    try:
+        async with _pool.acquire() as conn:
+            await conn.execute(
+                """UPDATE posts SET summary_channel_id = $3, summary_message_id = $4,
+                       summary_retry_content = ''
+                   WHERE id = (
+                       SELECT p.id FROM posts p JOIN members m ON m.id = p.member_id
+                       WHERE m.guild_id = $1 AND p.link = $2 AND p.is_initial = 0
+                         AND p.summary IS NULL AND p.summary_message_id IS NULL
+                         AND p.detected_at >= ($5::timestamptz AT TIME ZONE current_setting('TimeZone'))
+                         AND p.detected_at < ($6::timestamptz AT TIME ZONE current_setting('TimeZone'))
+                       ORDER BY p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED
+                   ) AND NOT EXISTS (SELECT 1 FROM posts WHERE summary_message_id = $4)""",
+                guild_id, link, channel_id, message_id, start, end,
+            )
+    except asyncpg.UniqueViolationError:
+        # 동시 실행에서 같은 Discord 메시지가 이미 다른 행에 연결됨.
+        return
+
+
 async def get_top_scored_post(guild_id: str, start_date: str, end_date: str) -> dict | None:
     """해당 guild 멤버들의 posts 중 기간 내 score 최고 1건(동점 시 최신). 점수 있는 글만."""
     async with _pool.acquire() as conn:
@@ -402,6 +503,19 @@ async def set_setting(guild_id: str, key: str, value: str):
                ON CONFLICT (guild_id, key) DO UPDATE SET value = EXCLUDED.value""",
             guild_id, key, value
         )
+
+
+async def claim_daily_summary_retry(guild_id: str, retry_date: str) -> bool:
+    """같은 서버에서 KST 날짜별 재시도 루틴을 한 번만 실행."""
+    async with _pool.acquire() as conn:
+        return bool(await conn.fetchval(
+            """INSERT INTO settings (guild_id, key, value)
+               VALUES ($1, 'last_summary_retry_date', $2)
+               ON CONFLICT (guild_id, key) DO UPDATE SET value = EXCLUDED.value
+               WHERE settings.value < EXCLUDED.value
+               RETURNING TRUE""",
+            guild_id, retry_date,
+        ))
 
 
 # ===== 스트릭 =====

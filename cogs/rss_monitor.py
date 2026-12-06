@@ -1,19 +1,21 @@
 import asyncio
 import html
 import logging
+import re
 import ssl
+from functools import partial
 import feedparser
 import aiohttp
 import discord
 from discord.ext import commands, tasks
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote
 from utils.time_utils import get_kst_now, KST
 
 import database as db
 from config import Config
 from utils.embed_builder import new_post_embed
-from utils.blog_utils import extract_entry_content
+from utils.blog_utils import extract_entry_content, fetch_retry_post_content
 from utils.summarizer import GeminiRateLimitExceeded, summarize
 
 logger = logging.getLogger(__name__)
@@ -21,12 +23,21 @@ logger = logging.getLogger(__name__)
 FEED_TIMEOUT = aiohttp.ClientTimeout(total=15)
 FEED_HEADERS = {"User-Agent": "TinaBot/1.0 (RSS Monitor)"}
 FEED_MAX_RETRIES = 2
+FAILED_SUMMARY_MESSAGES = {
+    "AI 요약을 불러오지 못했어요.",
+    "Gemini API 사용 한도에 도달해 AI 요약을 생성하지 못했어요.",
+    "요약을 생성하지 못했어요.",
+}
+SUMMARY_FIELD_NAMES = {"내용", "내용 요약", "요약"}
+RETRYABLE_SUMMARY_MESSAGES = FAILED_SUMMARY_MESSAGES | {"AI 요약을 생성 중이에요…"}
 
 
 class RSSMonitor(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self._summary_tasks: dict[asyncio.Task[None], tuple[str, str]] = {}
+        self._retry_tasks: dict[str, asyncio.Task[None]] = {}
+        self._active_summaries: dict[asyncio.Future[None], tuple[str, datetime, tuple[int, str]]] = {}
         self._summary_semaphore = asyncio.Semaphore(3)
 
     @commands.Cog.listener()
@@ -43,6 +54,8 @@ class RSSMonitor(commands.Cog):
     def cog_unload(self):
         self.poll_rss.cancel()
         for task in self._summary_tasks:
+            task.cancel()
+        for task in self._retry_tasks.values():
             task.cancel()
 
     async def wait_for_summaries(self, guild_id: str, start: str, end: str) -> None:
@@ -169,18 +182,20 @@ class RSSMonitor(commands.Cog):
             except Exception:
                 published_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
 
-            saved = await db.add_post(
-                member_id=member["id"],
-                title=title,
-                link=link,
-                published_at=published_str,
-            )
-
-            if saved:
+            content = extract_entry_content(entry)
+            should_summarize = bool(Config.GEMINI_API_KEY) and bool(content)
+            post_key = (member["id"], link)
+            completion = asyncio.get_running_loop().create_future() if should_summarize else None
+            if completion is not None:
+                self._active_summaries[completion] = (str(channel.guild.id), get_kst_now(), post_key)
+            try:
+                saved = await db.add_post(
+                    member_id=member["id"], title=title, link=link, published_at=published_str,
+                )
+                if not saved:
+                    continue
                 gm = channel.guild.get_member(int(member["discord_id"]))
                 author_display = gm.display_name if gm else member["discord_name"]
-                content = extract_entry_content(entry)
-                should_summarize = bool(Config.GEMINI_API_KEY) and bool(content)
                 embed = new_post_embed(
                     author_name=author_display,
                     title=title,
@@ -189,17 +204,27 @@ class RSSMonitor(commands.Cog):
                     summary_pending=should_summarize,
                 )
                 message = await channel.send(embed=embed)
-                if should_summarize:
+                if completion is not None:
+                    queued = False
+                    try:
+                        await db.queue_summary_retry(*post_key, channel.id, message.id, content)
+                        queued = True
+                    except Exception:
+                        logger.exception("AI 요약 재시도 정보 저장 실패 [글: %s]", title)
                     task = asyncio.create_task(
                         self._complete_summary(
                             member, message, title, link, published_str, content,
-                            author_display, embed.timestamp,
+                            author_display, embed.timestamp, queued=queued,
                         )
                     )
                     self._summary_tasks[task] = (str(channel.guild.id), published_str)
-                    task.add_done_callback(self._summary_tasks.pop)
+                    task.add_done_callback(partial(self._summary_task_done, completion))
+                    completion = None  # 작업 완료 콜백이 진행 상태를 정리한다.
                 logger.info("새 글 감지: [%s] %s", member["discord_name"], title)
                 new_count += 1
+            finally:
+                if completion is not None:
+                    self._finish_active_summary(completion)
 
         return new_count
 
@@ -228,6 +253,7 @@ class RSSMonitor(commands.Cog):
     async def _complete_summary(
         self, member: dict, message: discord.Message, title: str, link: str,
         published_at: str, content: str, author_display: str, timestamp: datetime,
+        *, queued: bool = False,
     ):
         """AI 분석을 완료하고 저장한 뒤 처음 보낸 알림을 수정."""
         try:
@@ -239,16 +265,11 @@ class RSSMonitor(commands.Cog):
                 result = None
                 rate_limited = True
 
+            saved = False
             if result:
-                tags = result["tags"]
                 try:
-                    await db.update_post_ai(
-                        member["id"], link, result["summary"],
-                        ",".join(tags) if tags else None, result["score"],
-                        result.get("recommendation_reason"),
-                        score_breakdown=result.get("score_breakdown"),
-                        readability_details=result.get("readability_details"),
-                    )
+                    await self._save_summary(member["id"], link, result)
+                    saved = True
                 except Exception as e:
                     logger.warning(
                         "AI 요약 DB 저장 실패 [%s] %s: %s",
@@ -256,7 +277,7 @@ class RSSMonitor(commands.Cog):
                     )
                 embed = new_post_embed(
                     author_display, title, link, published_at,
-                    summary=result["summary"], tags=tags, timestamp=timestamp,
+                    summary=result["summary"], tags=result["tags"], timestamp=timestamp,
                 )
             else:
                 embed = new_post_embed(
@@ -267,8 +288,154 @@ class RSSMonitor(commands.Cog):
                 )
 
             await message.edit(embed=embed)
+            if queued and saved:
+                await db.finish_summary_retry(member["id"], link)
         except Exception as e:
             logger.warning("AI 요약 완료 처리 실패 [%s] %s: %s", member["discord_name"], title, e)
+
+    def _summary_task_done(self, completion: asyncio.Future[None], task: asyncio.Task[None]) -> None:
+        self._summary_tasks.pop(task, None)
+        self._finish_active_summary(completion)
+
+    def _finish_active_summary(self, completion: asyncio.Future[None]) -> None:
+        self._active_summaries.pop(completion, None)
+        if not completion.done():
+            completion.set_result(None)
+
+    @staticmethod
+    async def _save_summary(member_id: int, link: str, result: dict) -> None:
+        await db.update_post_ai(
+            member_id, link, result["summary"], ",".join(result["tags"]) or None,
+            result["score"], result.get("recommendation_reason"),
+            score_breakdown=result.get("score_breakdown"),
+            readability_details=result.get("readability_details"),
+        )
+
+    def schedule_summary_retry(self, guild_id: str, scheduled_at: datetime) -> None:
+        """리포트 발송을 기다리게 하지 않고 해당 서버의 일일 재시도를 시작."""
+        if not Config.GEMINI_API_KEY or guild_id in self._retry_tasks:
+            return
+        task = asyncio.create_task(self._retry_failed_summaries(guild_id, scheduled_at))
+        self._retry_tasks[guild_id] = task
+        task.add_done_callback(lambda _: self._retry_tasks.pop(guild_id, None))
+
+    async def _retry_failed_summaries(self, guild_id: str, scheduled_at: datetime) -> None:
+        start = scheduled_at - timedelta(days=1)
+        try:
+            if not await db.claim_daily_summary_retry(guild_id, scheduled_at.date().isoformat()):
+                return
+
+            pending = [
+                completion for completion, (active_guild, started_at, _) in self._active_summaries.items()
+                if active_guild == guild_id and start <= started_at < scheduled_at
+            ]
+            if pending:
+                await asyncio.wait(pending)
+            await db.expire_summary_retries(guild_id, start)
+            try:
+                await self._discover_legacy_failures(guild_id, start, scheduled_at)
+            except Exception:
+                logger.exception("이전 요약 실패 알림 복구 중 오류 [Guild: %s]", guild_id)
+            feed_cache: dict[str, dict[str, str]] = {}
+            for post in await db.get_summary_retries(guild_id, start, scheduled_at):
+                post_key = (post["member_id"], post["link"])
+                if any(key == post_key for _, _, key in self._active_summaries.values()):
+                    continue
+                try:
+                    summary = post["summary"]
+                    tags = post["tags"].split(",") if post["tags"] else []
+                    if not summary:
+                        content = post["summary_retry_content"] or await self._get_retry_content(post, feed_cache)
+                        if not content:
+                            continue
+                        async with self._summary_semaphore:
+                            result = await summarize(post["title"], content)
+                        if not result:
+                            continue
+                        await self._save_summary(*post_key, result)
+                        summary, tags = result["summary"], result["tags"]
+
+                    await self._edit_retry_notification(guild_id, post, summary, tags)
+                    await db.finish_summary_retry(*post_key)
+                    logger.info("일일 요약 재시도 처리 완료 [Guild: %s, 글: %s]", guild_id, post["id"])
+                except GeminiRateLimitExceeded:
+                    logger.warning("Gemini 사용 한도로 일일 요약 재시도 중단 [Guild: %s]", guild_id)
+                    break
+                except Exception:
+                    logger.exception("일일 요약 재시도 실패 [Guild: %s, 글: %s]", guild_id, post["id"])
+        except Exception:
+            logger.exception("일일 요약 재시도 작업 실패 [Guild: %s]", guild_id)
+
+    async def _discover_legacy_failures(self, guild_id: str, start: datetime, end: datetime) -> None:
+        if not await db.has_untracked_summary_posts(guild_id, start, end):
+            return
+        channel = await self._resolve_channel(guild_id)
+        if channel is None or self.bot.user is None:
+            return
+        # Discord history의 after는 제외 경계이므로 시작 시각의 메시지 ID도 포함시킨다.
+        after = discord.Object(id=discord.utils.time_snowflake(start) - 1)
+        try:
+            async for message in channel.history(limit=None, after=after, before=end, oldest_first=True):
+                if message.author.id != self.bot.user.id or len(message.embeds) != 1:
+                    continue
+                embed = message.embeds[0]
+                url = self._notification_link(embed)
+                if url and any(
+                    field.name in SUMMARY_FIELD_NAMES and field.value in FAILED_SUMMARY_MESSAGES
+                    for field in embed.fields
+                ):
+                    if "velog.io/@" in url:
+                        url = unquote(url)
+                    await db.queue_legacy_summary_retry(guild_id, url, channel.id, message.id, start, end)
+        except discord.HTTPException:
+            logger.warning("이전 요약 실패 알림 조회 실패 [Guild: %s, 채널: %s]", guild_id, channel.id)
+
+    async def _get_retry_content(self, post: dict, feed_cache: dict[str, dict[str, str]]) -> str:
+        rss_url = post["rss_url"]
+        if rss_url not in feed_cache:
+            feed = await self._fetch_feed(rss_url, post["discord_name"])
+            feed_cache[rss_url] = {
+                unquote(entry.get("link", "").strip()): extract_entry_content(entry)
+                for entry in feed.entries
+            } if feed is not None else {}
+        return feed_cache[rss_url].get(unquote(post["link"])) or await fetch_retry_post_content(post["link"])
+
+    async def _edit_retry_notification(self, guild_id: str, post: dict, summary: str, tags: list[str]) -> None:
+        channel_id = post["summary_channel_id"]
+        try:
+            channel = self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
+            if str(channel.guild.id) != guild_id:
+                return
+            message = await channel.fetch_message(post["summary_message_id"])
+        except discord.NotFound:
+            return  # 원래 알림이나 채널이 삭제되었으면 DB 분석 결과만 남김
+
+        if self.bot.user is None or message.author.id != self.bot.user.id or len(message.embeds) != 1:
+            return
+        previous = message.embeds[0]
+        if unquote(self._notification_link(previous)) != unquote(post["link"]):
+            return
+        if not any(
+            field.name in SUMMARY_FIELD_NAMES and field.value in RETRYABLE_SUMMARY_MESSAGES
+            for field in previous.fields
+        ):
+            return
+
+        author = next((field.value for field in previous.fields if field.name == "작성자"), post["discord_name"])
+        embed = new_post_embed(
+            author, post["title"], post["link"], post["published_at"],
+            summary=summary, tags=tags, timestamp=previous.timestamp or message.created_at,
+        )
+        await message.edit(embed=embed)
+
+    @staticmethod
+    def _notification_link(embed: discord.Embed) -> str:
+        if embed.url:
+            return embed.url
+        # 예전 알림은 임베드 제목 대신 '제목' 필드에 글 링크를 넣었다.
+        title_field = next((field.value for field in embed.fields if field.name == "제목"), "")
+        match = re.search(r"\]\((https?://\S+)\)$", title_field)
+        return match.group(1) if match else ""
 
     async def _log_initial_state(self):
         """현재 DB에 등록된 서버와 멤버 현황을 로그로 출력"""

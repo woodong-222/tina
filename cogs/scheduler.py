@@ -67,27 +67,34 @@ class Scheduler(commands.Cog):
 
     @tasks.loop(minutes=1)
     async def main_scheduler(self):
-        """매 분마다 실행되며, 각 서버의 초기화/리마인드 시간에 도달했는지 확인"""
+        """각 서버의 설정 시각에 요약 재시도와 예정된 리포트·리마인드를 실행."""
         now = get_kst_now()
         guild_ids = await db.get_all_guild_ids()
 
         for guild_id in guild_ids:
             try:
                 r_day, r_hour, r_min = await db.get_reset_time(guild_id)
+                if (now.hour, now.minute) != (r_hour, r_min):
+                    continue
+
+                rss_monitor = self.bot.get_cog("RSSMonitor")
+                if rss_monitor is not None:
+                    scheduled_at = now.replace(second=0, microsecond=0)
+                    rss_monitor.schedule_summary_retry(guild_id, scheduled_at)
                 
                 # 1. 초기화 및 리포트 시간 체크
-                if now.weekday() == r_day and now.hour == r_hour and now.minute == r_min:
+                if now.weekday() == r_day:
                     logger.info("주간 리포트 발송 조건 충족 [Guild: %s]", guild_id)
                     await self._send_weekly_report(guild_id, r_day, r_hour, r_min)
                 
                 # 2. 리마인드 시간 체크 (정확히 24시간 전)
                 remind_day = (r_day - 1) % 7
-                if now.weekday() == remind_day and now.hour == r_hour and now.minute == r_min:
+                if now.weekday() == remind_day:
                     logger.info("마감 리마인드 발송 조건 충족 [Guild: %s]", guild_id)
                     await self._send_remind(guild_id, r_day, r_hour, r_min)
 
                 # 3. 월간 리포트 (매달 1일, 초기화 시간)
-                if now.day == 1 and now.hour == r_hour and now.minute == r_min:
+                if now.day == 1:
                     logger.info("월간 리포트 발송 조건 충족 [Guild: %s]", guild_id)
                     await self._send_monthly_report(guild_id, now)
                     

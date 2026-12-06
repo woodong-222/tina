@@ -53,12 +53,14 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
         entry = {
             "title": "제목", "link": "https://example.com/post", "summary": body,
         }
-        message = SimpleNamespace(edit=AsyncMock())
-        channel = Mock(send=AsyncMock(return_value=message))
+        message = SimpleNamespace(id=4, edit=AsyncMock())
+        channel = Mock(id=5, send=AsyncMock(return_value=message))
         channel.guild.get_member.return_value = None
         monitor._fetch_feed = AsyncMock(return_value=SimpleNamespace(bozo=False, entries=[entry]))
         monitor._resolve_channel = AsyncMock(return_value=channel)
         update_post_ai = AsyncMock()
+        queue_retry = AsyncMock()
+        finish_retry = AsyncMock()
         release_summary = asyncio.Event()
         edited = asyncio.Event()
 
@@ -86,6 +88,8 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
             patch.object(rss_monitor.db, "is_post_exists", AsyncMock(return_value=False)),
             patch.object(rss_monitor.db, "add_post", AsyncMock(return_value=True)),
             patch.object(rss_monitor.db, "update_post_ai", update_post_ai, create=True),
+            patch.object(rss_monitor.db, "queue_summary_retry", queue_retry),
+            patch.object(rss_monitor.db, "finish_summary_retry", finish_retry),
             patch.object(rss_monitor, "summarize", summarize_mock),
         ):
             poll = monitor.manual_poll("3") if manual else monitor._check_feed(member, channel)
@@ -96,6 +100,7 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
                 message.edit.assert_not_awaited()
                 update_post_ai.assert_not_awaited()
                 summarize_mock.assert_not_awaited()
+                queue_retry.assert_not_awaited()
                 return
             initial = channel.send.await_args.kwargs["embed"]
             self.assertEqual(initial.fields[-1].name, "내용")
@@ -103,14 +108,18 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
             message.edit.assert_not_awaited()
             release_summary.set()
             await asyncio.wait_for(edited.wait(), timeout=2)
+            await asyncio.gather(*list(monitor._summary_tasks))
 
         channel.send.assert_awaited_once()
         summarize_mock.assert_awaited_once_with("제목", "본문")
+        queue_retry.assert_awaited_once_with(1, "https://example.com/post", 5, 4, "본문")
         message.edit.assert_awaited_once()
         final = message.edit.await_args.kwargs["embed"]
         if success:
+            finish_retry.assert_awaited_once_with(1, "https://example.com/post")
             self.assertEqual(final.fields[-1].value, "요약 본문\n#파이썬")
         else:
+            finish_retry.assert_not_awaited()
             self.assertEqual(final.fields[-1].name, "내용")
             expected = (
                 "Gemini API 사용 한도에 도달해 AI 요약을 생성하지 못했어요."
