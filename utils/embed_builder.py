@@ -8,12 +8,12 @@ from utils.time_utils import format_date_range, get_kst_now
 _MAX_FIELD = 1024
 
 
-def _truncate_field(value: str) -> str:
-    if len(value) <= _MAX_FIELD:
+def _truncate_field(value: str, *, limit: int = _MAX_FIELD) -> str:
+    if len(value) <= limit:
         return value
-    cutoff = value[: _MAX_FIELD - 5].rfind('\n')
+    cutoff = value[: limit - 5].rfind('\n')
     if cutoff == -1:
-        cutoff = _MAX_FIELD - 5
+        cutoff = limit - 5
     return value[:cutoff] + "\n..."
 
 
@@ -143,15 +143,18 @@ def new_post_embed(
     embed.add_field(name="작성자", value=author_name, inline=True)
     embed.add_field(name="발행일", value=published_at, inline=True)
 
+    summary = (summary or "").rstrip()
+    tag_text = _tags_text(tags)
     if summary:
-        embed.add_field(name="내용", value=_truncate_field(summary), inline=False)
+        tag_line = f"\n{tag_text[:256]}" if tag_text else ""
+        content = _truncate_field(summary, limit=_MAX_FIELD - len(tag_line))
+        embed.add_field(name="내용", value=content + tag_line, inline=False)
     elif summary_pending:
         embed.add_field(name="내용", value="AI 요약을 생성 중이에요…", inline=False)
     elif summary_failed:
         embed.add_field(name="내용", value="AI 요약을 불러오지 못했어요.", inline=False)
 
-    tag_text = _tags_text(tags)
-    if tag_text:
+    if tag_text and not summary:
         embed.add_field(name="\u200b", value=_truncate_field(tag_text), inline=False)
 
     embed.set_footer(text="티나 • 블로그 포스팅 알림")

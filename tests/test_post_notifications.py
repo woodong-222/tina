@@ -8,16 +8,24 @@ from utils.embed_builder import new_post_embed
 
 
 class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
-    def test_summary_precedes_unlabelled_hashtags(self):
+    def test_hashtags_follow_summary_in_the_same_field(self):
         embed = new_post_embed(
             "작성자", "제목", "https://example.com/post", "2026-11-30 10:00:00",
-            summary="요약 본문", tags=["파이썬", "디스코드"],
+            summary="요약 본문\n\n", tags=["파이썬", "디스코드"],
         )
         fields = embed.fields
-        self.assertEqual(fields[-2].name, "내용")
-        self.assertEqual(fields[-2].value, "요약 본문")
-        self.assertIn(fields[-1].name, ("", "\u200b"))
-        self.assertEqual(fields[-1].value, "#파이썬 #디스코드")
+        self.assertEqual([field.name for field in fields], ["작성자", "발행일", "내용"])
+        self.assertEqual(fields[-1].value, "요약 본문\n#파이썬 #디스코드")
+
+    def test_long_summary_keeps_the_hashtag_line_within_the_field_limit(self):
+        embed = new_post_embed(
+            "작성자", "제목", "https://example.com/post", "2026-11-30 10:00:00",
+            summary="가" * 1200, tags=["파이썬"],
+        )
+        content = embed.fields[-1]
+        self.assertEqual(content.name, "내용")
+        self.assertLessEqual(len(content.value), 1024)
+        self.assertTrue(content.value.endswith("...\n#파이썬"))
 
     async def test_manual_poll_sends_before_summary_and_edits_original_message(self):
         await self.check_notification(manual=True, api_key="test-key", success=True)
@@ -95,8 +103,7 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
         message.edit.assert_awaited_once()
         final = message.edit.await_args.kwargs["embed"]
         if success:
-            self.assertEqual(final.fields[-2].value, "요약 본문")
-            self.assertEqual(final.fields[-1].value, "#파이썬")
+            self.assertEqual(final.fields[-1].value, "요약 본문\n#파이썬")
         else:
             self.assertEqual(final.fields[-1].name, "내용")
             self.assertIn("불러오지 못했어요", final.fields[-1].value)
