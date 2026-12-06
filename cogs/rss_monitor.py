@@ -14,7 +14,7 @@ import database as db
 from config import Config
 from utils.embed_builder import new_post_embed
 from utils.blog_utils import extract_entry_content
-from utils.summarizer import summarize
+from utils.summarizer import GeminiRateLimitExceeded, summarize
 
 logger = logging.getLogger(__name__)
 
@@ -231,8 +231,13 @@ class RSSMonitor(commands.Cog):
     ):
         """AI 분석을 완료하고 저장한 뒤 처음 보낸 알림을 수정."""
         try:
-            async with self._summary_semaphore:
-                result = await summarize(title, content)
+            rate_limited = False
+            try:
+                async with self._summary_semaphore:
+                    result = await summarize(title, content)
+            except GeminiRateLimitExceeded:
+                result = None
+                rate_limited = True
 
             if result:
                 tags = result["tags"]
@@ -241,6 +246,8 @@ class RSSMonitor(commands.Cog):
                         member["id"], link, result["summary"],
                         ",".join(tags) if tags else None, result["score"],
                         result.get("recommendation_reason"),
+                        score_breakdown=result.get("score_breakdown"),
+                        readability_details=result.get("readability_details"),
                     )
                 except Exception as e:
                     logger.warning(
@@ -254,7 +261,9 @@ class RSSMonitor(commands.Cog):
             else:
                 embed = new_post_embed(
                     author_display, title, link, published_at,
-                    summary_failed=True, timestamp=timestamp,
+                    summary_failed=not rate_limited,
+                    summary_rate_limited=rate_limited,
+                    timestamp=timestamp,
                 )
 
             await message.edit(embed=embed)

@@ -132,6 +132,8 @@ def new_post_embed(
     summary_failed: bool = False,
     summary_pending: bool = False,
     timestamp: datetime | None = None,
+    *,
+    summary_rate_limited: bool = False,
 ) -> discord.Embed:
     """새 블로그 글 알림 Embed"""
     embed = discord.Embed(
@@ -151,6 +153,8 @@ def new_post_embed(
         embed.add_field(name="내용", value=content + tag_line, inline=False)
     elif summary_pending:
         embed.add_field(name="내용", value="AI 요약을 생성 중이에요…", inline=False)
+    elif summary_rate_limited:
+        embed.add_field(name="내용", value="Gemini API 사용 한도에 도달해 AI 요약을 생성하지 못했어요.", inline=False)
     elif summary_failed:
         embed.add_field(name="내용", value="AI 요약을 불러오지 못했어요.", inline=False)
 

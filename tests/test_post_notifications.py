@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from cogs import rss_monitor
 from utils.embed_builder import new_post_embed
+from utils import summarizer
 
 
 class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
@@ -33,13 +34,16 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_automatic_poll_edits_failed_summary_status(self):
         await self.check_notification(manual=False, api_key="test-key", success=False)
 
+    async def test_automatic_poll_edits_rate_limited_summary_status(self):
+        await self.check_notification(manual=False, api_key="test-key", success=False, rate_limited=True)
+
     async def test_automatic_poll_sends_without_pending_status_when_ai_is_disabled(self):
         await self.check_notification(manual=False, api_key="", success=False)
 
     async def test_automatic_poll_sends_without_pending_status_when_body_is_missing(self):
         await self.check_notification(manual=False, api_key="test-key", success=False, body="")
 
-    async def check_notification(self, *, manual, api_key, success, body="본문"):
+    async def check_notification(self, *, manual, api_key, success, body="본문", rate_limited=False):
         monitor = rss_monitor.RSSMonitor(Mock())
         self.addCleanup(monitor.cog_unload)
         member = {
@@ -61,6 +65,8 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
         async def summarize(title, content):
             channel.send.assert_awaited_once()
             await release_summary.wait()
+            if rate_limited:
+                raise summarizer.GeminiRateLimitExceeded
             if success:
                 return {"summary": "요약 본문", "tags": ["파이썬"], "score": 90}
             return None
@@ -106,5 +112,9 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(final.fields[-1].value, "요약 본문\n#파이썬")
         else:
             self.assertEqual(final.fields[-1].name, "내용")
-            self.assertIn("불러오지 못했어요", final.fields[-1].value)
+            expected = (
+                "Gemini API 사용 한도에 도달해 AI 요약을 생성하지 못했어요."
+                if rate_limited else "AI 요약을 불러오지 못했어요."
+            )
+            self.assertEqual(final.fields[-1].value, expected)
         self.assertEqual(final.timestamp, initial.timestamp)

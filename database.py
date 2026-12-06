@@ -1,5 +1,7 @@
+import json
 import logging
 from datetime import timedelta
+from decimal import Decimal
 import asyncpg
 from config import Config
 
@@ -36,7 +38,8 @@ async def init_db():
                 is_initial INTEGER DEFAULT 0,
                 summary TEXT,
                 tags TEXT,
-                score INTEGER,
+                score NUMERIC(4,1),
+                score_breakdown JSONB,
                 recommendation_reason TEXT,
                 UNIQUE(member_id, link)
             )
@@ -95,11 +98,18 @@ async def _migrate_settled_at_if_needed():
 
 
 async def _migrate_post_ai_columns_if_needed():
-    """posts 테이블에 AI 분석 결과 컬럼을 누락 없이 추가."""
-    async with _pool.acquire() as conn:
+    """기존 총점을 보존하면서 AI 분석 컬럼을 준비."""
+    async with _pool.acquire() as conn, conn.transaction():
         await conn.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS summary TEXT")
         await conn.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS tags TEXT")
-        await conn.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS score INTEGER")
+        await conn.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS score NUMERIC(4,1)")
+        legacy_score = await conn.fetchval(
+            "SELECT atttypid = 'integer'::regtype FROM pg_attribute "
+            "WHERE attrelid = 'posts'::regclass AND attname = 'score' AND NOT attisdropped"
+        )
+        if legacy_score:
+            await conn.execute("ALTER TABLE posts ALTER COLUMN score TYPE NUMERIC(4,1)")
+        await conn.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS score_breakdown JSONB")
         await conn.execute(
             "ALTER TABLE posts ADD COLUMN IF NOT EXISTS recommendation_reason TEXT"
         )
@@ -216,7 +226,7 @@ async def is_post_exists(link: str, member_id: int) -> bool:
 
 
 async def add_post(member_id: int, title: str, link: str, published_at: str, is_initial: bool = False,
-                   summary: str = None, tags: str = None, score: int = None) -> bool:
+                   summary: str = None, tags: str = None, score: Decimal | int | None = None) -> bool:
     try:
         async with _pool.acquire() as conn:
             await conn.execute(
@@ -234,15 +244,24 @@ async def update_post_ai(
     link: str,
     summary: str,
     tags: str | None = None,
-    score: int | None = None,
+    score: Decimal | int | None = None,
     recommendation_reason: str | None = None,
+    *,
+    score_breakdown: dict[str, float] | None = None,
+    readability_details: dict[str, dict[str, float | str]] | None = None,
 ) -> None:
     """저장된 글의 AI 분석 결과를 갱신."""
+    breakdown_json = None
+    if score_breakdown is not None:
+        breakdown: dict[str, float | dict[str, dict[str, float | str]]] = {**score_breakdown}
+        if readability_details is not None:
+            breakdown["readability_details"] = readability_details
+        breakdown_json = json.dumps(breakdown)
     async with _pool.acquire() as conn:
         await conn.execute(
             "UPDATE posts SET summary = $1, tags = $2, score = $3, "
-            "recommendation_reason = $4 WHERE member_id = $5 AND link = $6",
-            summary, tags, score, recommendation_reason, member_id, link,
+            "recommendation_reason = $4, score_breakdown = $5 WHERE member_id = $6 AND link = $7",
+            summary, tags, score, recommendation_reason, breakdown_json, member_id, link,
         )
 
 
