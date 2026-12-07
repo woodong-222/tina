@@ -564,6 +564,67 @@ async def upsert_streak(guild_id: str, discord_id: str, current: int, best: int,
 
 # ===== 리더보드 (명예의 전당) =====
 
+async def get_profile_post_records(guild_id: str, discord_id: str, start_date: str) -> dict:
+    """프로필의 누적 글 수, 집계 시작일, 최신 글을 플랫폼 합산으로 조회."""
+    configured_start = f"{start_date} 00:00:00" if start_date else ""
+    async with _pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """WITH effective_start AS (
+                   SELECT COALESCE(
+                              NULLIF($3, ''),
+                              (SELECT MIN(p.published_at)
+                               FROM posts p
+                               JOIN members m ON m.id = p.member_id
+                               WHERE m.guild_id = $1
+                                 AND p.is_initial = 0
+                                 AND p.published_at IS NOT NULL)
+                          ) AS value
+               ),
+               target_posts AS (
+                   SELECT p.published_at
+                   FROM posts p
+                   JOIN members m ON m.id = p.member_id
+                   WHERE m.guild_id = $1
+                     AND m.discord_id = $2
+                     AND p.is_initial = 0
+                     AND p.published_at IS NOT NULL
+               )
+               SELECT (SELECT COUNT(*)
+                       FROM target_posts
+                       WHERE effective_start.value IS NOT NULL
+                         AND target_posts.published_at >= effective_start.value) AS total_count,
+                      COALESCE(LEFT(effective_start.value, 10), '') AS start_date,
+                      latest.title AS latest_title,
+                      latest.link AS latest_link,
+                      latest.published_at AS latest_published_at
+               FROM effective_start
+               LEFT JOIN LATERAL (
+                   SELECT p.title, p.link, p.published_at
+                   FROM posts p
+                   JOIN members m ON m.id = p.member_id
+                   WHERE m.guild_id = $1
+                     AND m.discord_id = $2
+                     AND p.published_at IS NOT NULL
+                   ORDER BY p.published_at DESC, p.id DESC
+                   LIMIT 1
+               ) latest ON TRUE""",
+            guild_id, discord_id, configured_start,
+        )
+
+    latest_post = None
+    if row["latest_title"] is not None:
+        latest_post = {
+            "title": row["latest_title"],
+            "link": row["latest_link"],
+            "published_at": row["latest_published_at"],
+        }
+    return {
+        "total_count": row["total_count"],
+        "start_date": row["start_date"],
+        "latest_post": latest_post,
+    }
+
+
 async def get_total_post_counts(guild_id: str, start_date: str) -> list[dict]:
     """모임 시작일의 KST 자정부터 계정별 글 수와 가장 이른 발행 시각을 조회."""
     start = f"{start_date} 00:00:00" if start_date else ""

@@ -3,10 +3,12 @@ import discord
 
 import database as db
 from utils.registration import register_and_report
-from utils.time_utils import parse_pause_until, parse_start_date, format_start_date
+from utils.time_utils import (
+    parse_pause_until, parse_start_date, format_start_date, get_week_range,
+)
 from utils.embed_builder import (
     info_embed, error_embed, unregister_success_embed,
-    settings_changed_embed, COLOR_ADMIN,
+    settings_changed_embed, not_registered_embed, post_list_embed, COLOR_ADMIN,
 )
 
 logger = logging.getLogger(__name__)
@@ -110,6 +112,51 @@ class UnregisterView(discord.ui.View):
             try:
                 await self.message.edit(view=self)
             except Exception:
+                pass
+
+
+class ProfileWeekPostsView(discord.ui.View):
+    """프로필 대상의 이번 주 글을 누른 사람에게만 보여주는 버튼."""
+
+    def __init__(self, target_discord_id: str, target_name: str):
+        super().__init__(timeout=_TIMEOUT)
+        self.target_discord_id = target_discord_id
+        self.target_name = target_name
+        self.message = None
+
+    @discord.ui.button(label="이번 주 글 보기", style=discord.ButtonStyle.secondary)
+    async def show_week_posts(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        guild_id = str(interaction.guild_id)
+        members = await db.get_members_by_discord_id(guild_id, self.target_discord_id)
+        if not members:
+            await interaction.edit_original_response(
+                embed=not_registered_embed(self.target_name),
+            )
+            return
+
+        reset_day, reset_hour, reset_minute = await db.get_reset_time(guild_id)
+        week_start, week_end = get_week_range(
+            reset_weekday=reset_day,
+            reset_hour=reset_hour,
+            reset_minute=reset_minute,
+        )
+        posts = []
+        for member in members:
+            posts.extend(await db.get_posts_in_range(member["id"], week_start, week_end))
+        posts.sort(key=lambda post: post["published_at"] or "", reverse=True)
+
+        await interaction.edit_original_response(
+            embed=post_list_embed(self.target_name, week_start, week_end, posts),
+        )
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
                 pass
 
 

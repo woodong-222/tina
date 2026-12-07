@@ -6,14 +6,14 @@ from datetime import datetime, timedelta
 
 import database as db
 from utils.time_utils import get_week_range, get_month_range, format_date_range, format_start_date
-from utils.components import BlogRegisterModal, UnregisterView
+from utils.components import BlogRegisterModal, UnregisterView, ProfileWeekPostsView
 from utils.embed_builder import (
-    stats_embed, status_embed, help_embed, admin_help_embed, penalty_embed,
+    status_embed, help_embed, admin_help_embed, penalty_embed,
     server_stats_embed, server_penalty_embed, member_list_embed,
     refresh_embed, info_embed,
     not_registered_embed,
-    no_members_embed, system_error_embed, post_list_embed,
-    leaderboard_embed, streak_embed, streak_detail_embed,
+    no_members_embed, system_error_embed,
+    leaderboard_embed, streak_embed, profile_embed,
     rules_embed,
 )
 
@@ -49,65 +49,99 @@ class Commands(commands.Cog):
 
     # ===== 통계 =====
 
-    @app_commands.command(name="통계", description="이번 주/이번 달 포스팅 통계를 확인합니다")
-    @app_commands.describe(유저="통계를 확인할 유저 (미입력 시 전체)")
-    async def stats(self, interaction: discord.Interaction, 유저: discord.Member = None):
+    @app_commands.command(name="통계", description="전체 멤버의 이번 주/이번 달 통계를 확인합니다")
+    async def stats(self, interaction: discord.Interaction):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)
         r_day, r_hour, r_min = await db.get_reset_time(guild_id)
         week_start, week_end = get_week_range(reset_weekday=r_day, reset_hour=r_hour, reset_minute=r_min)
         month_start, month_end = get_month_range()
 
-        if 유저:
-            members = await db.get_members_by_discord_id(guild_id, str(유저.id))
-            if not members:
-                await interaction.followup.send(embed=not_registered_embed(유저.display_name), ephemeral=True)
-                return
+        all_members = await db.get_all_members(guild_id)
+        if not all_members:
+            await interaction.followup.send(embed=no_members_embed(), ephemeral=True)
+            return
 
-            week_count = month_count = total_penalty = 0
-            for member in members:
-                week_count += await db.get_post_count_in_range(member["id"], week_start, week_end)
-                month_count += await db.get_post_count_in_range(member["id"], month_start, month_end)
-                total_penalty += await db.get_total_penalty(member["id"])
+        aggregated = {}
+        for member in all_members:
+            discord_id = member["discord_id"]
+            guild_member = interaction.guild.get_member(int(discord_id))
+            display_name = member["discord_name"]
+            if guild_member:
+                display_name = guild_member.display_name
+                if display_name != member["discord_name"]:
+                    await db.update_discord_name(member["id"], display_name)
 
-            embed = stats_embed(
-                target_name=유저.display_name,
-                week_count=week_count,
-                month_count=month_count,
-                week_range=format_date_range(week_start, week_end),
-                month_range=format_date_range(month_start, month_end),
-                total_penalty=total_penalty
-            )
-            await interaction.followup.send(embed=embed)
-        else:
-            all_members = await db.get_all_members(guild_id)
-            if not all_members:
-                await interaction.followup.send(embed=no_members_embed(), ephemeral=True)
-                return
+            if discord_id not in aggregated:
+                aggregated[discord_id] = {"discord_id": discord_id, "discord_name": display_name, "week_count": 0, "month_count": 0, "total_penalty": 0}
 
-            aggregated = {}
-            for member in all_members:
-                discord_id = member["discord_id"]
-                guild_member = interaction.guild.get_member(int(discord_id))
-                display_name = member["discord_name"]
-                if guild_member:
-                    display_name = guild_member.display_name
-                    if display_name != member["discord_name"]:
-                        await db.update_discord_name(member["id"], display_name)
+            aggregated[discord_id]["week_count"] += await db.get_post_count_in_range(member["id"], week_start, week_end)
+            aggregated[discord_id]["month_count"] += await db.get_post_count_in_range(member["id"], month_start, month_end)
+            aggregated[discord_id]["total_penalty"] += await db.get_total_penalty(member["id"])
 
-                if discord_id not in aggregated:
-                    aggregated[discord_id] = {"discord_id": discord_id, "discord_name": display_name, "week_count": 0, "month_count": 0, "total_penalty": 0}
+        embed = server_stats_embed(
+            list(aggregated.values()),
+            format_date_range(week_start, week_end),
+            format_date_range(month_start, month_end)
+        )
+        await interaction.followup.send(embed=embed)
 
-                aggregated[discord_id]["week_count"] += await db.get_post_count_in_range(member["id"], week_start, week_end)
-                aggregated[discord_id]["month_count"] += await db.get_post_count_in_range(member["id"], month_start, month_end)
-                aggregated[discord_id]["total_penalty"] += await db.get_total_penalty(member["id"])
+    # ===== 프로필 =====
 
-            embed = server_stats_embed(
-                list(aggregated.values()),
-                format_date_range(week_start, week_end),
-                format_date_range(month_start, month_end)
-            )
-            await interaction.followup.send(embed=embed)
+    @app_commands.command(name="프로필", description="멤버의 블로그 활동 프로필을 확인합니다")
+    @app_commands.describe(유저="프로필을 확인할 유저")
+    @app_commands.guild_only()
+    async def profile(self, interaction: discord.Interaction, 유저: discord.Member):
+        await interaction.response.defer()
+        guild_id = str(interaction.guild_id)
+        discord_id = str(유저.id)
+        members = await db.get_members_by_discord_id(guild_id, discord_id)
+        if not members:
+            await interaction.followup.send(embed=not_registered_embed(유저.display_name), ephemeral=True)
+            return
+
+        r_day, r_hour, r_min = await db.get_reset_time(guild_id)
+        week_start, week_end = get_week_range(reset_weekday=r_day, reset_hour=r_hour, reset_minute=r_min)
+        month_start, month_end = get_month_range()
+
+        week_count = month_count = total_penalty = 0
+        for member in members:
+            week_count += await db.get_post_count_in_range(member["id"], week_start, week_end)
+            month_count += await db.get_post_count_in_range(member["id"], month_start, month_end)
+            total_penalty += await db.get_total_penalty(member["id"])
+
+        start_date = await db.get_setting("start_date", default="", guild_id=guild_id)
+        records = await db.get_profile_post_records(guild_id, discord_id, start_date)
+
+        weeks = 12
+        current_week_start = datetime.strptime(week_start, "%Y-%m-%d %H:%M:%S")
+        grid_start = current_week_start - timedelta(weeks=weeks - 1)
+        grid_start_str = grid_start.strftime("%Y-%m-%d %H:%M:%S")
+        grid = [False] * weeks
+        for member in members:
+            posts = await db.get_posts_in_range(member["id"], grid_start_str, week_end)
+            for post in posts:
+                try:
+                    published_at = datetime.strptime(post["published_at"], "%Y-%m-%d %H:%M:%S")
+                except (TypeError, ValueError):
+                    continue
+                index = (published_at - grid_start).days // 7
+                if 0 <= index < weeks:
+                    grid[index] = True
+
+        streak = await db.get_streak(guild_id, discord_id)
+        view = ProfileWeekPostsView(discord_id, 유저.display_name)
+        view.message = await interaction.followup.send(embed=profile_embed(
+            유저.display_name,
+            members,
+            week_count=week_count,
+            month_count=month_count,
+            records=records,
+            total_penalty=total_penalty,
+            current=streak["current"],
+            best=streak["best"],
+            grid=grid,
+        ), view=view)
 
     # ===== 벌금 =====
 
@@ -277,53 +311,35 @@ class Commands(commands.Cog):
 
     # ===== 조회 =====
 
-    @app_commands.command(name="조회", description="이번 주 현황 및 포스팅 목록을 조회합니다")
-    @app_commands.describe(유저="조회할 유저 (미입력 시 전체 현황)")
-    async def post_list(self, interaction: discord.Interaction, 유저: discord.Member = None):
+    @app_commands.command(name="조회", description="전체 멤버의 이번 주 작성 현황을 조회합니다")
+    async def post_list(self, interaction: discord.Interaction):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)
         r_day, r_hour, r_min = await db.get_reset_time(guild_id)
         week_start, week_end = get_week_range(reset_weekday=r_day, reset_hour=r_hour, reset_minute=r_min)
 
-        if 유저 is None:
-            all_members = await db.get_all_members(guild_id)
-            if not all_members:
-                await interaction.followup.send(embed=no_members_embed(is_status=True), ephemeral=True)
-                return
+        all_members = await db.get_all_members(guild_id)
+        if not all_members:
+            await interaction.followup.send(embed=no_members_embed(is_status=True), ephemeral=True)
+            return
 
-            aggregated = {}
-            for member in all_members:
-                discord_id = member["discord_id"]
-                guild_member = interaction.guild.get_member(int(discord_id))
-                display_name = member["discord_name"]
-                if guild_member:
-                    display_name = guild_member.display_name
-                    if display_name != member["discord_name"]:
-                        await db.update_discord_name(member["id"], display_name)
+        aggregated = {}
+        for member in all_members:
+            discord_id = member["discord_id"]
+            guild_member = interaction.guild.get_member(int(discord_id))
+            display_name = member["discord_name"]
+            if guild_member:
+                display_name = guild_member.display_name
+                if display_name != member["discord_name"]:
+                    await db.update_discord_name(member["id"], display_name)
 
-                if discord_id not in aggregated:
-                    aggregated[discord_id] = {"discord_id": discord_id, "discord_name": display_name, "post_count": 0}
+            if discord_id not in aggregated:
+                aggregated[discord_id] = {"discord_id": discord_id, "discord_name": display_name, "post_count": 0}
 
-                aggregated[discord_id]["post_count"] += await db.get_post_count_in_range(member["id"], week_start, week_end)
+            aggregated[discord_id]["post_count"] += await db.get_post_count_in_range(member["id"], week_start, week_end)
 
-            embed = status_embed(week_start, week_end, list(aggregated.values()))
-            await interaction.followup.send(embed=embed)
-        else:
-            members = await db.get_members_by_discord_id(guild_id, str(유저.id))
-            if not members:
-                await interaction.followup.send(embed=not_registered_embed(유저.display_name), ephemeral=True)
-                return
-
-            all_posts = []
-            for member in members:
-                posts = await db.get_posts_in_range(member["id"], week_start, week_end)
-                all_posts.extend(posts)
-            all_posts.sort(key=lambda p: p["published_at"] or "", reverse=True)
-
-            week_range = format_date_range(week_start, week_end)
-            logger.debug("조회: [%s] 이번 주 %d편 (Guild: %s)", 유저.display_name, len(all_posts), guild_id)
-            embed = post_list_embed(유저.display_name, week_range, all_posts, len(all_posts))
-            await interaction.followup.send(embed=embed)
+        embed = status_embed(week_start, week_end, list(aggregated.values()))
+        await interaction.followup.send(embed=embed)
 
     # ===== 멤버목록 =====
 
@@ -351,51 +367,18 @@ class Commands(commands.Cog):
             entries, streak_entries, total_entries=total_entries, start_date=start_date,
         ))
 
-    @app_commands.command(name="스트릭", description="연속 작성 스트릭을 확인합니다 (유저 지정 시 개인 잔디)")
-    @app_commands.describe(유저="개인 스트릭 잔디를 볼 유저 (미입력 시 전체 현황)")
+    @app_commands.command(name="스트릭", description="전체 멤버의 연속 작성 스트릭을 확인합니다")
     @app_commands.guild_only()
-    async def streak(self, interaction: discord.Interaction, 유저: discord.Member = None):
+    async def streak(self, interaction: discord.Interaction):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)
 
-        if 유저 is None:
-            entries = await db.get_all_streaks(guild_id)
-            for e in entries:
-                guild_member = interaction.guild.get_member(int(e["discord_id"]))
-                if guild_member:
-                    e["discord_name"] = guild_member.display_name
-            await interaction.followup.send(embed=streak_embed(entries))
-            return
-
-        # 개인 잔디 그리드: 최근 12주 작성 여부
-        members = await db.get_members_by_discord_id(guild_id, str(유저.id))
-        if not members:
-            await interaction.followup.send(embed=not_registered_embed(유저.display_name), ephemeral=True)
-            return
-
-        r_day, r_hour, r_min = await db.get_reset_time(guild_id)
-        cur_start_str, cur_end_str = get_week_range(reset_weekday=r_day, reset_hour=r_hour, reset_minute=r_min)
-        cur_start = datetime.strptime(cur_start_str, "%Y-%m-%d %H:%M:%S")
-        WEEKS = 12
-        slot0_start = cur_start - timedelta(weeks=WEEKS - 1)
-        slot0_str = slot0_start.strftime("%Y-%m-%d %H:%M:%S")
-
-        grid = [False] * WEEKS
-        for m in members:
-            posts = await db.get_posts_in_range(m["id"], slot0_str, cur_end_str)
-            for p in posts:
-                try:
-                    pdt = datetime.strptime(p["published_at"], "%Y-%m-%d %H:%M:%S")
-                except (TypeError, ValueError):
-                    continue
-                idx = (pdt - slot0_start).days // 7
-                if 0 <= idx < WEEKS:
-                    grid[idx] = True
-
-        s = await db.get_streak(guild_id, str(유저.id))
-        await interaction.followup.send(
-            embed=streak_detail_embed(유저.display_name, s["current"], s["best"], grid)
-        )
+        entries = await db.get_all_streaks(guild_id)
+        for entry in entries:
+            guild_member = interaction.guild.get_member(int(entry["discord_id"]))
+            if guild_member:
+                entry["discord_name"] = guild_member.display_name
+        await interaction.followup.send(embed=streak_embed(entries))
 
     @app_commands.command(name="멤버목록", description="등록된 멤버 목록을 조회합니다")
     async def list_members(self, interaction: discord.Interaction):

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import quote
 
 import discord
@@ -6,6 +6,8 @@ import discord
 from utils.time_utils import format_date_range, get_kst_now
 
 _MAX_FIELD = 1024
+_LINK_LABEL_ESCAPE = str.maketrans({char: f"\\{char}" for char in r"\[]*_`~|"})
+_LINK_URL_SAFE = ":/?#[]@!$&'*+,;=%"
 
 
 def _truncate_field(value: str, *, limit: int = _MAX_FIELD) -> str:
@@ -252,29 +254,22 @@ def weekly_report_embed(
 
 def post_list_embed(
     target_name: str,
-    week_range: str,
+    week_start: str,
+    week_end: str,
     posts: list[dict],
-    week_count: int
 ) -> discord.Embed:
     """이번 주 포스팅 목록 Embed"""
+    date_range = f"{_month_day(week_start)} ~ {_month_day(week_end)}"
+    heading = f"{date_range} · **{len(posts):,}편**"
+    lines = [f"- {_post_link_with_date(post)}" for post in posts]
+    body = "\n".join(lines) if lines else "이번 주 작성한 글이 없어요."
     embed = discord.Embed(
-        title=f"{target_name}님의 이번 주 포스팅 목록",
-        description=f"기간: {week_range}",
+        title=f"{target_name}님의 이번 주 글",
+        description=f"{heading}\n\n{_truncate_field(body, limit=4096 - len(heading) - 2)}",
         color=COLOR_SUCCESS,
-        timestamp=get_kst_now()
+        timestamp=get_kst_now(),
     )
-
-    if not posts:
-        embed.add_field(name="포스팅 목록", value="이번 주 작성한 글이 없어요", inline=False)
-    else:
-        lines = []
-        for p in posts:
-            published_date = p["published_at"].split(" ")[0]
-            lines.append(f"[{p['title']}]({p['link']}) — {published_date}")
-        embed.add_field(name="포스팅 목록", value=_truncate_field("\n".join(lines)), inline=False)
-
-    embed.set_footer(text=f"티나 • 총 {week_count}편")
-
+    embed.set_footer(text="티나 • 글 목록")
     return embed
 
 
@@ -306,29 +301,6 @@ def server_stats_embed(
         inline=False
     )
     embed.set_footer(text="티나 • 전체 통계")
-
-    return embed
-
-
-def stats_embed(
-    target_name: str,
-    week_count: int,
-    month_count: int,
-    week_range: str,
-    month_range: str,
-    total_penalty: int
-) -> discord.Embed:
-    """통계 Embed"""
-    embed = discord.Embed(
-        title=f"{target_name}님의 블로그 통계",
-        description="지금까지 작성해주신 포스팅 통계예요. 꾸준한 기록이 모여서 큰 성장이 될 거예요!",
-        color=COLOR_SUCCESS,
-        timestamp=get_kst_now()
-    )
-    embed.add_field(name=f"이번 주 ({week_range})", value=f"**{week_count}편** 작성", inline=True)
-    embed.add_field(name=f"이번 달 ({month_range})", value=f"**{month_count}편** 작성", inline=True)
-    embed.add_field(name="누적 벌금", value=f"**{total_penalty:,}원**", inline=True)
-    embed.set_footer(text="티나 • 통계")
 
     return embed
 
@@ -429,9 +401,10 @@ def help_embed(reset_day: str = "월요일", reset_time: str = "09:00", remind_d
             "`/삭제` — 내 블로그 등록 해제\n"
             "`/멤버목록` — 등록된 멤버 목록 확인\n"
             "`/랭킹` — 명예의 전당 (누적 작성·한 주 최다 작성·최장 스트릭)\n"
-            "`/스트릭 [@유저]` — 연속 작성 현황 (유저 지정 시 개인 잔디)\n"
-            "`/통계 [@유저]` — 이번 주/달 포스팅 통계\n"
-            "`/조회 [@유저]` — 이번 주 현황 / 포스팅 목록\n"
+            "`/프로필 @유저` — 블로그 활동과 이번 주 글 보기\n"
+            "`/스트릭` — 서버 전체 연속 작성 현황\n"
+            "`/통계` — 서버 전체 주간·월간 작성 통계\n"
+            "`/조회` — 서버 전체 이번 주 작성 현황\n"
             "`/벌금 [@유저]` — 벌금 현황 조회\n"
             "`/새로고침 [@유저]` — 최신 글 즉시 확인\n"
             "`/규칙` — 블로그 모임 규칙 확인\n"
@@ -762,21 +735,69 @@ def leaderboard_embed(
     return embed
 
 
-def streak_detail_embed(name: str, current: int, best: int, grid: list[bool]) -> discord.Embed:
-    """개인 스트릭 상세 Embed. 최근 N주 잔디 그리드(🟩 작성 / ⬜ 미작성, 왼쪽 과거→오른쪽 최근)."""
+def _month_day(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        day = date.fromisoformat(value[:10])
+    except ValueError:
+        return ""
+    return f"{day.month}월 {day.day}일"
+
+
+def _post_link_with_date(post: dict) -> str:
+    title = " ".join((post["title"] or "").split()) or "제목 없음"
+    if len(title) > 256:
+        title = title[:255] + "…"
+    title = title.translate(_LINK_LABEL_ESCAPE)
+    link = quote(post["link"] or "", safe=_LINK_URL_SAFE)
+    published_date = _month_day(post["published_at"])
+    date_suffix = f" · {published_date}" if published_date else ""
+    linked = f"[{title}]({link}){date_suffix}"
+    return linked if link and len(linked) <= _MAX_FIELD else f"{title}{date_suffix}"
+
+
+def profile_embed(
+    name: str,
+    members: list[dict],
+    *,
+    week_count: int,
+    month_count: int,
+    records: dict,
+    total_penalty: int,
+    current: int,
+    best: int,
+    grid: list[bool],
+) -> discord.Embed:
+    platform_names = {"tistory": "티스토리", "velog": "벨로그"}
+    blog_links = [
+        f"[{platform_names[member['platform']]}]({quote(member['blog_url'], safe=_LINK_URL_SAFE)})"
+        for member in members
+    ]
     embed = discord.Embed(
-        title=f"{name}님의 스트릭",
-        description=f"🔥 현재 **{current}주 연속** ⭐ 최고 **{best}주**",
-        color=COLOR_ADMIN,
-        timestamp=get_kst_now()
+        title=f"{name}님의 프로필",
+        description=" · ".join(blog_links),
+        color=COLOR_SUCCESS,
+        timestamp=get_kst_now(),
     )
-    grid_str = "".join("🟩" if w else "⬜" for w in grid)
+
+    start_date = _month_day(records["start_date"])
+    start_suffix = f"({start_date}부터)" if start_date else ""
     embed.add_field(
-        name=f"최근 {len(grid)}주",
-        value=grid_str,
+        name="작성 기록",
+        value=(f"- 이번 주 **{week_count:,}편**\n"
+               f"- 이번 달 **{month_count:,}편**\n"
+               f"- 총 누적 **{records['total_count']:,}편**{start_suffix}"),
         inline=False,
     )
-    embed.set_footer(text="티나 • 스트릭")
+    grass = " ".join("🟩" if wrote else "⬜" for wrote in grid)
+    embed.add_field(name="연속 작성", value=f"현재 **{current}주 연속** · 최장 **{best}주 연속**\n{grass}", inline=False)
+    embed.add_field(name="현재 미납 벌금", value=f"**{total_penalty:,}원**" if total_penalty else "없음", inline=False)
+
+    post = records["latest_post"]
+    recent = _post_link_with_date(post) if post else "아직 작성한 글이 없어요."
+    embed.add_field(name="최근 글", value=recent, inline=False)
+    embed.set_footer(text="티나 • 블로그 프로필")
     return embed
 
 
