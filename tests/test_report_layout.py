@@ -38,25 +38,19 @@ class ReportLayoutTests(unittest.TestCase):
             best_post=self.best_post,
             streaks={"1": 4, "2": 1, "3": 3, "4": 6, "5": 1},
         )
-        fields = {field.name: field.value for field in embed.fields}
-
-        self.assertIsNone(embed.description)
         self.assertEqual(
-            fields["✍️ 이번 주 작성 현황"],
+            embed.description,
+            "**이번 주 작성 현황**\n"
             "🥇 **동우** — **4편** · 4주 연속\n"
             "🥈 **은지** — **3편**\n"
             "🥉 **정원** — **2편** · 6주 연속\n"
             "🥉 **준기** — **2편** · 3주 연속\n"
-            "**동안** — **1편**",
-        )
-        self.assertEqual(fields["💰 미작성"], "**현희**, **예진** — **0편**")
-        self.assertEqual(
-            fields["🏆 티나가 뽑은 이번 주의 글"],
-            "[\\[iOS\\] AsyncImage 개선기](https://example.com/async-image)\n"
+            "**동안** — **1편**\n\n"
+            "**💰 미작성**\n**현희**, **예진** — **0편**\n\n"
+            "**티나가 뽑은 이번 주의 글**\n"
+            "🏆 [\\[iOS\\] AsyncImage 개선기](https://example.com/async-image)\n"
             "병목을 분석하고 개선 전후 시간을 수치로 검증한 점이 돋보였어요.",
         )
-        self.assertNotIn("#iOS", fields["🏆 티나가 뽑은 이번 주의 글"])
-        self.assertNotIn("🔥 연속 작성 중", fields)
 
     def test_weekly_report_skips_rank_after_tie_and_shows_paused_non_writers(self):
         members = [
@@ -71,13 +65,13 @@ class ReportLayoutTests(unittest.TestCase):
             members,
             is_paused=True,
         )
-        fields = {field.name: field.value for field in embed.fields}
         self.assertEqual(
-            fields["✍️ 이번 주 작성 현황"],
-            "🥇 **정원** — **3편**\n🥇 **은지** — **3편**\n🥉 **동우** — **2편**",
+            embed.description,
+            "**이번 주 작성 현황**\n"
+            "🥇 **정원** — **3편**\n🥇 **은지** — **3편**\n🥉 **동우** — **2편**\n\n"
+            "**미작성**\n**예진** — **0편**\n\n"
+            "**벌금 정지**\n이번 주는 벌금이 정지되었어요.",
         )
-        self.assertEqual(fields["미작성"], "**예진** — **0편**")
-        self.assertIn("벌금 정지", fields)
 
     def test_monthly_report_shows_legacy_best_post_without_tags(self):
         legacy = dict(self.best_post, recommendation_reason=None)

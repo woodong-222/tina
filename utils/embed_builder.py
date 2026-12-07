@@ -218,12 +218,10 @@ def weekly_report_embed(
         streak_text = f" · {streak}주 연속" if streak >= 2 else ""
         lines.append(f"{medal}**{name}** — **{count}편**{streak_text}")
 
+    sections = []
     if lines or not member_stats:
-        embed.add_field(
-            name="✍️ 이번 주 작성 현황",
-            value=_truncate_field("\n".join(lines) or _EMPTY_MSG),
-            inline=False,
-        )
+        ranking = _truncate_field("\n".join(lines) or _EMPTY_MSG)
+        sections.append(f"**이번 주 작성 현황**\n{ranking}")
 
     non_writers = [
         f"**{stat.get('discord_name', '알 수 없음')}**"
@@ -231,27 +229,18 @@ def weekly_report_embed(
         if stat["post_count"] == 0
     ]
     if non_writers:
-        embed.add_field(
-            name="미작성" if is_paused else "💰 미작성",
-            value=_truncate_field(f"{', '.join(non_writers)} — **0편**"),
-            inline=False,
-        )
+        heading = "미작성" if is_paused else "💰 미작성"
+        names = _truncate_field(f"{', '.join(non_writers)} — **0편**")
+        sections.append(f"**{heading}**\n{names}")
 
     if is_paused:
-        embed.add_field(
-            name="벌금 정지",
-            value="이번 주는 벌금이 정지되었어요.",
-            inline=False,
-        )
+        sections.append("**벌금 정지**\n이번 주는 벌금이 정지되었어요.")
 
     best_line = _best_post_line(best_post)
     if best_line:
-        embed.add_field(
-            name="🏆 티나가 뽑은 이번 주의 글",
-            value=best_line,
-            inline=False,
-        )
+        sections.append(f"**티나가 뽑은 이번 주의 글**\n🏆 {best_line}")
 
+    embed.description = "\n\n".join(sections)
     embed.set_footer(text="티나 • 주간 리포트")
 
     return embed
