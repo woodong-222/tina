@@ -332,11 +332,9 @@ class Commands(commands.Cog):
     async def leaderboard(self, interaction: discord.Interaction):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)
+        start_date = await db.get_setting("start_date", default="", guild_id=guild_id)
+        total_entries = await db.get_total_post_counts(guild_id, start_date)
         entries = await db.get_best_week_counts(guild_id)
-        for e in entries:
-            guild_member = interaction.guild.get_member(int(e["discord_id"]))
-            if guild_member:
-                e["discord_name"] = guild_member.display_name
 
         # 최장 연속 스트릭: best>=2, best 내림차순(동점은 discord_id로 결정적)
         streaks = await db.get_all_streaks(guild_id)
@@ -344,12 +342,14 @@ class Commands(commands.Cog):
             [s for s in streaks if s["best"] >= 2],
             key=lambda s: (-s["best"], s["discord_id"]),
         )
-        for e in streak_entries:
+        for e in (*entries, *streak_entries, *total_entries):
             guild_member = interaction.guild.get_member(int(e["discord_id"]))
             if guild_member:
                 e["discord_name"] = guild_member.display_name
 
-        await interaction.followup.send(embed=leaderboard_embed(entries, streak_entries))
+        await interaction.followup.send(embed=leaderboard_embed(
+            entries, streak_entries, total_entries=total_entries, start_date=start_date,
+        ))
 
     @app_commands.command(name="스트릭", description="연속 작성 스트릭을 확인합니다 (유저 지정 시 개인 잔디)")
     @app_commands.describe(유저="개인 스트릭 잔디를 볼 유저 (미입력 시 전체 현황)")

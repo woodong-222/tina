@@ -164,14 +164,20 @@ class Scheduler(commands.Cog):
 
         member_stats = list(stats_by_discord.values())
 
-        # 벌금은 discord_id별로 한 번만 부과
-        for stat in member_stats:
-            if stat["post_count"] == 0 and not is_paused and not before_start:
-                first_member_id = stat["member_ids"][0]
-                already_exists = await db.is_penalty_exists(first_member_id, week_start)
-                if not already_exists:
-                    await db.add_penalty(first_member_id, week_start, week_end, penalty_amount)
-                    logger.info("벌금 부과: %s (%s원)", stat["discord_name"], penalty_amount)
+        non_writers = [stat for stat in member_stats if stat["post_count"] == 0]
+        if non_writers and not is_paused and not before_start:
+            # 벌금은 Discord 계정별로 부과하고, 실제 기록의 미납액을 리포트에 사용한다.
+            for stat in non_writers:
+                for member_id in stat["member_ids"]:
+                    if await db.is_penalty_exists(member_id, week_start):
+                        break
+                else:
+                    if await db.add_penalty(stat["member_ids"][0], week_start, week_end, penalty_amount):
+                        logger.info("벌금 부과: %s (%s원)", stat["discord_name"], penalty_amount)
+
+            penalty_totals = await db.get_weekly_penalty_totals(guild_id, week_start)
+            for stat in non_writers:
+                stat.update(penalty_totals.get(stat["discord_id"], {}))
 
         # 스트릭 갱신. 이번 주 이미 처리됐으면 재증가 안 함(idempotent).
         # 연속은 직전 주(정확히 1주 전)에 갱신됐을 때만 이어지고, 공백이 있으면 새로 시작.

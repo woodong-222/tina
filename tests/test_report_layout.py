@@ -1,6 +1,7 @@
 import unittest
 
 from utils.embed_builder import (
+    leaderboard_embed,
     monthly_report_embed,
     new_post_embed,
     weekly_report_embed,
@@ -31,6 +32,8 @@ class ReportLayoutTests(unittest.TestCase):
             {"discord_id": str(i), "discord_name": name, "post_count": count}
             for i, (name, count) in enumerate(counts, 1)
         ]
+        members[-2].update(weekly_penalty=5000, total_penalty=30000)
+        members[-1].update(weekly_penalty=5000, total_penalty=5000)
         embed = weekly_report_embed(
             "2026-11-23 09:00:00",
             "2026-11-30 08:59:59",
@@ -46,7 +49,9 @@ class ReportLayoutTests(unittest.TestCase):
             "🥉 **정원** — **2편** · 6주 연속\n"
             "🥉 **준기** — **2편** · 3주 연속\n"
             "**동안** — **1편**\n\n"
-            "**💰 미작성**\n**현희**, **예진** — **0편**\n\n"
+            "**미작성**\n"
+            "💰 현희 — **0편(벌금 5000원)** · 총 30,000원\n"
+            "💰 예진 — **0편(벌금 5000원)** · 총 5,000원\n\n"
             "**티나가 뽑은 이번 주의 글**\n"
             "🏆 [\\[iOS\\] AsyncImage 개선기](https://example.com/async-image)\n"
             "병목을 분석하고 개선 전후 시간을 수치로 검증한 점이 돋보였어요.",
@@ -69,9 +74,31 @@ class ReportLayoutTests(unittest.TestCase):
             embed.description,
             "**이번 주 작성 현황**\n"
             "🥇 **정원** — **3편**\n🥇 **은지** — **3편**\n🥉 **동우** — **2편**\n\n"
-            "**미작성**\n**예진** — **0편**\n\n"
+            "**미작성**\n예진 — **0편**\n\n"
             "**벌금 정지**\n이번 주는 벌금이 정지되었어요.",
         )
+
+    def test_leaderboard_shows_start_date_and_shared_total_ranks(self):
+        total_entries = [
+            {"discord_name": "은지", "post_count": 18},
+            {"discord_name": "정원", "post_count": 18},
+            {"discord_name": "동우", "post_count": 15},
+            {"discord_name": "예진", "post_count": 12},
+        ]
+        embed = leaderboard_embed(
+            total_entries[:1], [{"discord_name": "정원", "best": 4}],
+            total_entries=total_entries, start_date="2026-05-11",
+        )
+
+        fields = {field.name: field.value for field in embed.fields}
+        self.assertEqual(
+            embed.description,
+            "우리 서버의 자랑스러운 기록들이에요. 다들 대단해요!\n\n"
+            "🏆 **누적 작성 편수** · 2026-05-11부터\n"
+            "🥇 **은지**, **정원** — **18편**\n🥉 **동우** — **15편**",
+        )
+        self.assertIn("🏆 한 주 최다 작성", fields)
+        self.assertIn("🏆 최장 연속 스트릭", fields)
 
     def test_monthly_report_shows_legacy_best_post_without_tags(self):
         legacy = dict(self.best_post, recommendation_reason=None)

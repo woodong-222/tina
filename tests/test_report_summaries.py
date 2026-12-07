@@ -9,6 +9,52 @@ from utils.time_utils import KST
 
 
 class ReportSummaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_weekly_report_uses_stored_penalty_totals_per_discord_account(self):
+        bot = Mock()
+        bot.get_guild.return_value = None
+        scheduler = Scheduler(bot)
+        scheduler._get_report_best_post = AsyncMock(return_value=None)
+        channel = Mock(send=AsyncMock())
+        scheduler._resolve_channel = AsyncMock(return_value=channel)
+        week_start = "2026-11-23 09:00:00"
+        week_end = "2026-11-30 08:59:59"
+        members = [
+            {"id": 10, "discord_id": "1", "discord_name": "은지"},
+            {"id": 20, "discord_id": "1", "discord_name": "은지"},
+            {"id": 30, "discord_id": "2", "discord_name": "정원"},
+            {"id": 40, "discord_id": "3", "discord_name": "허준기"},
+        ]
+
+        async def penalty_totals(guild_id, since):
+            # 실제 부과를 시도한 뒤 DB에서 조회한 금액을 사용해야 한다.
+            add_penalty.assert_awaited_once_with(40, week_start, week_end, 7000)
+            return {
+                "1": {"weekly_penalty": 5000, "total_penalty": 30000},
+                "3": {"weekly_penalty": 7000, "total_penalty": 7000},
+            }
+
+        with (
+            patch("cogs.scheduler.get_last_week_range", return_value=(week_start, week_end)),
+            patch("cogs.scheduler.db.get_all_members", AsyncMock(return_value=members)),
+            patch("cogs.scheduler.db.get_setting", AsyncMock(side_effect=["", "7000", "0", ""])),
+            patch("cogs.scheduler.db.get_posts_in_range", AsyncMock(side_effect=[[], [], [{}], []])),
+            patch("cogs.scheduler.db.is_penalty_exists", AsyncMock(side_effect=[False, True, False])) as exists,
+            patch("cogs.scheduler.db.add_penalty", AsyncMock(return_value=True)) as add_penalty,
+            patch("cogs.scheduler.db.get_weekly_penalty_totals", AsyncMock(side_effect=penalty_totals)) as totals,
+            patch("cogs.scheduler.db.get_streak", AsyncMock(return_value={"last_week": None, "best": 0})),
+            patch("cogs.scheduler.db.upsert_streak", AsyncMock()),
+        ):
+            await scheduler._send_weekly_report("4", 0, 9, 0)
+
+        self.assertEqual(
+            [call.args for call in exists.await_args_list], [(10, week_start), (20, week_start), (40, week_start)],
+        )
+        totals.assert_awaited_once_with("4", week_start)
+        channel.send.assert_awaited_once()
+        embed = channel.send.await_args.kwargs["embed"]
+        self.assertRegex(embed.description, r"\*\*미작성\*\*\n💰 (?:\*\*)?은지(?:\*\*)? — \*\*0편\(벌금 5000원\)\*\* · 총 30,000원")
+        self.assertRegex(embed.description, r"\n💰 (?:\*\*)?허준기(?:\*\*)? — \*\*0편\(벌금 7000원\)\*\* · 총 7,000원")
+
     async def test_daily_retry_uses_each_guild_report_time_regardless_of_weekday(self):
         bot = Mock()
         scheduler = Scheduler(bot)

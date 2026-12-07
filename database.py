@@ -438,6 +438,25 @@ async def get_total_penalty(member_id: int) -> int:
         return val or 0
 
 
+async def get_weekly_penalty_totals(guild_id: str, week_start: str) -> dict[str, dict[str, int]]:
+    """계정별 실제 이번 주 벌금과 누적 미납액을 조회."""
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT m.discord_id,
+                      COALESCE(SUM(p.amount) FILTER (WHERE p.week_start = $2), 0) AS weekly_penalty,
+                      COALESCE(SUM(p.amount) FILTER (WHERE p.settled_at IS NULL), 0) AS total_penalty
+               FROM penalties p
+               JOIN members m ON m.id = p.member_id
+               WHERE m.guild_id = $1 AND (p.week_start = $2 OR p.settled_at IS NULL)
+               GROUP BY m.discord_id""",
+            guild_id, week_start,
+        )
+        return {
+            row["discord_id"]: {"weekly_penalty": row["weekly_penalty"], "total_penalty": row["total_penalty"]}
+            for row in rows
+        }
+
+
 async def settle_penalties_for_guild(guild_id: str) -> int:
     """guild의 모든 미정산 벌금을 정산 처리. 정산된 레코드 수 반환"""
     async with _pool.acquire() as conn:
@@ -544,6 +563,23 @@ async def upsert_streak(guild_id: str, discord_id: str, current: int, best: int,
 
 
 # ===== 리더보드 (명예의 전당) =====
+
+async def get_total_post_counts(guild_id: str, start_date: str) -> list[dict]:
+    """모임 시작일의 KST 자정부터 계정별 실제 집계 대상 글을 합산."""
+    start = f"{start_date} 00:00:00" if start_date else ""
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT m.discord_id, MAX(m.discord_name) AS discord_name, COUNT(*) AS post_count
+               FROM posts p
+               JOIN members m ON m.id = p.member_id
+               WHERE m.guild_id = $1 AND p.is_initial = 0 AND p.published_at IS NOT NULL
+                 AND ($2 = '' OR p.published_at >= $2)
+               GROUP BY m.discord_id
+               ORDER BY post_count DESC, m.discord_id ASC""",
+            guild_id, start,
+        )
+        return [dict(row) for row in rows]
+
 
 async def get_best_week_counts(guild_id: str) -> list[dict]:
     """discord_id별 '단일 주 최다 작성 편수'(is_initial=0). 주 경계는 guild 리셋 요일/시간 기준.

@@ -223,15 +223,19 @@ def weekly_report_embed(
         ranking = _truncate_field("\n".join(lines) or _EMPTY_MSG)
         sections.append(f"**이번 주 작성 현황**\n{ranking}")
 
-    non_writers = [
-        f"**{stat.get('discord_name', '알 수 없음')}**"
-        for stat in member_stats
-        if stat["post_count"] == 0
-    ]
+    non_writers = []
+    for stat in member_stats:
+        if stat["post_count"] != 0:
+            continue
+        name = stat.get("discord_name", "알 수 없음")
+        weekly_penalty = stat.get("weekly_penalty", 0)
+        if not is_paused and weekly_penalty > 0:
+            total_penalty = stat.get("total_penalty", 0)
+            non_writers.append(f"💰 {name} — **0편(벌금 {weekly_penalty}원)** · 총 {total_penalty:,}원")
+        else:
+            non_writers.append(f"{name} — **0편**")
     if non_writers:
-        heading = "미작성" if is_paused else "💰 미작성"
-        names = _truncate_field(f"{', '.join(non_writers)} — **0편**")
-        sections.append(f"**{heading}**\n{names}")
+        sections.append("**미작성**\n" + _truncate_field("\n".join(non_writers)))
 
     if is_paused:
         sections.append("**벌금 정지**\n이번 주는 벌금이 정지되었어요.")
@@ -424,7 +428,7 @@ def help_embed(reset_day: str = "월요일", reset_time: str = "09:00", remind_d
             "`/등록` — 내 블로그 등록 (주소 입력 시 플랫폼 자동 인식)\n"
             "`/삭제` — 내 블로그 등록 해제\n"
             "`/멤버목록` — 등록된 멤버 목록 확인\n"
-            "`/랭킹` — 명예의 전당 (최다 작성·최장 스트릭)\n"
+            "`/랭킹` — 명예의 전당 (누적 작성·한 주 최다 작성·최장 스트릭)\n"
             "`/스트릭 [@유저]` — 연속 작성 현황 (유저 지정 시 개인 잔디)\n"
             "`/통계 [@유저]` — 이번 주/달 포스팅 통계\n"
             "`/조회 [@유저]` — 이번 주 현황 / 포스팅 목록\n"
@@ -705,8 +709,14 @@ def monthly_report_embed(year: int, month: int, member_stats: list[dict], best_p
     return embed
 
 
-def leaderboard_embed(entries: list[dict], streak_entries: list[dict] | None = None) -> discord.Embed:
-    """명예의 전당 Embed. 한 주 최다 작성 + 최장 연속 스트릭 2섹션."""
+def leaderboard_embed(
+    entries: list[dict],
+    streak_entries: list[dict] | None = None,
+    *,
+    total_entries: list[dict] | None = None,
+    start_date: str = "",
+) -> discord.Embed:
+    """누적 작성, 한 주 최다 작성, 최장 연속 스트릭을 표시."""
     embed = discord.Embed(
         title="명예의 전당",
         description="우리 서버의 자랑스러운 기록들이에요. 다들 대단해요!",
@@ -714,10 +724,17 @@ def leaderboard_embed(entries: list[dict], streak_entries: list[dict] | None = N
         timestamp=get_kst_now()
     )
 
-    if not entries and not streak_entries:
+    if not entries and not streak_entries and not total_entries:
         embed.add_field(name="순위", value="아직 기록이 없어요.", inline=False)
         embed.set_footer(text="티나 • 명예의 전당")
         return embed
+
+    if total_entries:
+        items = [(e.get("discord_name", "알 수 없음"), e["post_count"]) for e in total_entries]
+        lines = _shared_rank_lines(items, "편")
+        date_suffix = f" · {start_date}부터" if start_date else ""
+        ranking = _truncate_field("\n".join(lines))
+        embed.description = f"{embed.description}\n\n🏆 **누적 작성 편수**{date_suffix}\n{ranking}"
 
     # 한 주 최다 작성: 상위 3명, 동점 공유 없이(같은 편수는 먼저 달성한 사람이 위 = DB 정렬)
     if entries:
