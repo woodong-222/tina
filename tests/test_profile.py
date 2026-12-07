@@ -22,7 +22,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         )
         fields = {field.name: field.value for field in embed.fields}
         self.assertTrue(fields["작성 기록"].endswith("- 총 누적 **0편**"))
-        self.assertEqual(fields["현재 미납 벌금"], "없음")
+        self.assertEqual(fields["벌금"], "- 없음")
         self.assertEqual(fields["최근 글"], "아직 작성한 글이 없어요.")
 
     def test_weekly_post_list_shows_empty_week(self):
@@ -81,7 +81,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
             "total_count": 16,
             "start_date": "2026-05-11",
             "latest_post": {
-                "title": "최근 글 [예시]", "link": "https://example.tistory.com/1",
+                "title": "[예시] 최근 글", "link": "https://example.tistory.com/1",
                 "published_at": "2026-12-07 13:00:00",
             },
         }
@@ -106,9 +106,9 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("[티스토리](https://example.tistory.com)", embed.description)
         self.assertIn("[벨로그](https://velog.io/@example)", embed.description)
         self.assertEqual(fields["작성 기록"], "- 이번 주 **1편**\n- 이번 달 **3편**\n- 총 누적 **16편**(5월 11일부터)")
-        self.assertEqual(fields["현재 미납 벌금"], "**5,000원**")
+        self.assertEqual(fields["벌금"], "- 5,000원")
         self.assertEqual(fields["연속 작성"], "현재 **5주 연속** · 최장 **8주 연속**\n" + "⬜ " * 11 + "🟩")
-        self.assertIn(r"[최근 글 \[예시\]](https://example.tistory.com/1) · 12월 7일", fields["최근 글"])
+        self.assertIn("[[예시] 최근 글](https://example.tistory.com/1) · 12월 7일", fields["최근 글"])
 
         view = interaction.followup.send.await_args.kwargs["view"]
         button = view.children[0]
@@ -139,7 +139,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         posts_embed = click.edit_original_response.await_args.kwargs["embed"]
         self.assertEqual(posts_embed.title, "이동우님의 이번 주 글")
         self.assertIn("**2편**", posts_embed.description)
-        self.assertIn(r"[최근 글 \[예시\]](https://example.tistory.com/1) · 12월 7일", posts_embed.description)
+        self.assertIn("[[예시] 최근 글](https://example.tistory.com/1) · 12월 7일", posts_embed.description)
         self.assertLess(posts_embed.description.index("최근 글"), posts_embed.description.index("이전 글"))
 
         await view.on_timeout()

@@ -6,7 +6,8 @@ import discord
 from utils.time_utils import format_date_range, get_kst_now
 
 _MAX_FIELD = 1024
-_LINK_LABEL_ESCAPE = str.maketrans({char: f"\\{char}" for char in r"\[]*_`~|"})
+# Discord link labels can contain bracket pairs and show escaped brackets with the backslash.
+_LINK_LABEL_ESCAPE = str.maketrans({char: f"\\{char}" for char in r"\*_`~|"})
 _LINK_URL_SAFE = ":/?#[]@!$&'*+,;=%"
 
 
@@ -792,7 +793,7 @@ def profile_embed(
     )
     grass = " ".join("🟩" if wrote else "⬜" for wrote in grid)
     embed.add_field(name="연속 작성", value=f"현재 **{current}주 연속** · 최장 **{best}주 연속**\n{grass}", inline=False)
-    embed.add_field(name="현재 미납 벌금", value=f"**{total_penalty:,}원**" if total_penalty else "없음", inline=False)
+    embed.add_field(name="벌금", value=f"- {total_penalty:,}원" if total_penalty else "- 없음", inline=False)
 
     post = records["latest_post"]
     recent = _post_link_with_date(post) if post else "아직 작성한 글이 없어요."
