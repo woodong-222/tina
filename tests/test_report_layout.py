@@ -100,6 +100,15 @@ class ReportLayoutTests(unittest.TestCase):
         self.assertIn("🏆 한 주 최다 작성", fields)
         self.assertIn("🏆 최장 연속 스트릭", fields)
 
+    def test_leaderboard_without_configured_start_shows_oldest_counted_post_date(self):
+        total_entries = [
+            {"discord_name": "은지", "post_count": 18, "first_published_at": "2026-06-01 12:00:00"},
+            {"discord_name": "정원", "post_count": 12, "first_published_at": "2026-05-11 09:00:00"},
+        ]
+        embed = leaderboard_embed([], total_entries=total_entries)
+
+        self.assertIn("🏆 **누적 작성 편수** · 2026-05-11부터\n", embed.description)
+
     def test_monthly_report_shows_legacy_best_post_without_tags(self):
         legacy = dict(self.best_post, recommendation_reason=None)
         embed = monthly_report_embed(2026, 11, self.members, best_post=legacy)

@@ -732,6 +732,12 @@ def leaderboard_embed(
     if total_entries:
         items = [(e.get("discord_name", "알 수 없음"), e["post_count"]) for e in total_entries]
         lines = _shared_rank_lines(items, "편")
+        if not start_date:
+            first_post = min(
+                (e["first_published_at"] for e in total_entries if e.get("first_published_at")),
+                default="",
+            )
+            start_date = first_post[:10]
         date_suffix = f" · {start_date}부터" if start_date else ""
         ranking = _truncate_field("\n".join(lines))
         embed.description = f"{embed.description}\n\n🏆 **누적 작성 편수**{date_suffix}\n{ranking}"

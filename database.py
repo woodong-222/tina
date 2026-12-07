@@ -565,11 +565,12 @@ async def upsert_streak(guild_id: str, discord_id: str, current: int, best: int,
 # ===== 리더보드 (명예의 전당) =====
 
 async def get_total_post_counts(guild_id: str, start_date: str) -> list[dict]:
-    """모임 시작일의 KST 자정부터 계정별 실제 집계 대상 글을 합산."""
+    """모임 시작일의 KST 자정부터 계정별 글 수와 가장 이른 발행 시각을 조회."""
     start = f"{start_date} 00:00:00" if start_date else ""
     async with _pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT m.discord_id, MAX(m.discord_name) AS discord_name, COUNT(*) AS post_count
+            """SELECT m.discord_id, MAX(m.discord_name) AS discord_name, COUNT(*) AS post_count,
+                      MIN(p.published_at) AS first_published_at
                FROM posts p
                JOIN members m ON m.id = p.member_id
                WHERE m.guild_id = $1 AND p.is_initial = 0 AND p.published_at IS NOT NULL
