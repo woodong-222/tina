@@ -15,7 +15,7 @@ from utils.time_utils import get_kst_now, KST
 import database as db
 from config import Config
 from utils.embed_builder import new_post_embed
-from utils.blog_utils import extract_entry_content, fetch_retry_post_content
+from utils.blog_utils import extract_entry_content, fetch_post_thumbnail, fetch_retry_post_content
 from utils.summarizer import GeminiRateLimitExceeded, summarize
 
 logger = logging.getLogger(__name__)
@@ -194,6 +194,11 @@ class RSSMonitor(commands.Cog):
                 )
                 if not saved:
                     continue
+                try:
+                    thumbnail_url = await fetch_post_thumbnail(link)
+                except Exception as e:
+                    logger.warning("대표 이미지 조회 실패 [%s] %s: %s", member["discord_name"], title, e)
+                    thumbnail_url = None
                 gm = channel.guild.get_member(int(member["discord_id"]))
                 author_display = gm.display_name if gm else member["discord_name"]
                 embed = new_post_embed(
@@ -202,6 +207,7 @@ class RSSMonitor(commands.Cog):
                     link=link,
                     published_at=published_str,
                     summary_pending=should_summarize,
+                    thumbnail_url=thumbnail_url,
                 )
                 message = await channel.send(embed=embed)
                 if completion is not None:
@@ -214,7 +220,8 @@ class RSSMonitor(commands.Cog):
                     task = asyncio.create_task(
                         self._complete_summary(
                             member, message, title, link, published_str, content,
-                            author_display, embed.timestamp, queued=queued,
+                            author_display, embed.timestamp,
+                            thumbnail_url=thumbnail_url, queued=queued,
                         )
                     )
                     self._summary_tasks[task] = (str(channel.guild.id), published_str)
@@ -253,7 +260,7 @@ class RSSMonitor(commands.Cog):
     async def _complete_summary(
         self, member: dict, message: discord.Message, title: str, link: str,
         published_at: str, content: str, author_display: str, timestamp: datetime,
-        *, queued: bool = False,
+        *, thumbnail_url: str | None = None, queued: bool = False,
     ):
         """AI 분석을 완료하고 저장한 뒤 처음 보낸 알림을 수정."""
         try:
@@ -278,6 +285,7 @@ class RSSMonitor(commands.Cog):
                 embed = new_post_embed(
                     author_display, title, link, published_at,
                     summary=result["summary"], tags=result["tags"], timestamp=timestamp,
+                    thumbnail_url=thumbnail_url,
                 )
             else:
                 embed = new_post_embed(
@@ -285,6 +293,7 @@ class RSSMonitor(commands.Cog):
                     summary_failed=not rate_limited,
                     summary_rate_limited=rate_limited,
                     timestamp=timestamp,
+                    thumbnail_url=thumbnail_url,
                 )
 
             await message.edit(embed=embed)
@@ -425,6 +434,7 @@ class RSSMonitor(commands.Cog):
         embed = new_post_embed(
             author, post["title"], post["link"], post["published_at"],
             summary=summary, tags=tags, timestamp=previous.timestamp or message.created_at,
+            thumbnail_url=getattr(previous.thumbnail, "url", None),
         )
         await message.edit(embed=embed)
 

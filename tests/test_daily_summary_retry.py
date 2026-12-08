@@ -28,6 +28,7 @@ class DailySummaryRetryTests(unittest.IsolatedAsyncioTestCase):
         self.old_embed = new_post_embed(
             "기존 표시 이름", self.post["title"], self.link, self.post["published_at"], summary_failed=True,
         )
+        self.old_embed.set_thumbnail(url="https://example.com/cover.png")
         self.message = SimpleNamespace(id=3, author=self.bot.user, embeds=[self.old_embed], edit=AsyncMock())
         self.channel = Mock(id=2, fetch_message=AsyncMock(return_value=self.message), send=AsyncMock())
         self.channel.guild.id = 4
@@ -61,8 +62,9 @@ class DailySummaryRetryTests(unittest.IsolatedAsyncioTestCase):
         self.channel.send.assert_not_awaited()
         edited = self.message.edit.await_args.kwargs["embed"]
         self.assertEqual(edited.fields[0].value, "기존 표시 이름")
-        self.assertEqual(edited.fields[-1].value, "재시도 요약\n#RSS")
+        self.assertEqual(edited.fields[-1].value, "재시도 요약\n**#RSS**")
         self.assertEqual(edited.timestamp, self.old_embed.timestamp)
+        self.assertEqual(edited.thumbnail.url, self.old_embed.thumbnail.url)
         finish.assert_awaited_once_with(1, self.link)
 
     async def test_rate_limit_keeps_queue_and_leaves_existing_message_alone(self):

@@ -137,6 +137,7 @@ def new_post_embed(
     timestamp: datetime | None = None,
     *,
     summary_rate_limited: bool = False,
+    thumbnail_url: str | None = None,
 ) -> discord.Embed:
     """새 블로그 글 알림 Embed"""
     embed = discord.Embed(
@@ -145,13 +146,15 @@ def new_post_embed(
         color=COLOR_INFO,
         timestamp=timestamp or get_kst_now()
     )
+    if thumbnail_url:
+        embed.set_thumbnail(url=thumbnail_url)
     embed.add_field(name="작성자", value=author_name, inline=True)
     embed.add_field(name="발행일", value=published_at, inline=True)
 
     summary = (summary or "").rstrip()
     tag_text = _tags_text(tags)
     if summary:
-        tag_line = f"\n{tag_text[:256]}" if tag_text else ""
+        tag_line = f"\n**{tag_text[:256]}**" if tag_text else ""
         content = _truncate_field(summary, limit=_MAX_FIELD - len(tag_line))
         embed.add_field(name="내용", value=content + tag_line, inline=False)
     elif summary_pending:
@@ -162,7 +165,7 @@ def new_post_embed(
         embed.add_field(name="내용", value="AI 요약을 불러오지 못했어요.", inline=False)
 
     if tag_text and not summary:
-        embed.add_field(name="\u200b", value=_truncate_field(tag_text), inline=False)
+        embed.add_field(name="\u200b", value=f"**{_truncate_field(tag_text, limit=_MAX_FIELD - 4)}**", inline=False)
 
     embed.set_footer(text="티나 • 블로그 포스팅 알림")
 

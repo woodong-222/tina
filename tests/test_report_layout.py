@@ -185,7 +185,7 @@ class ReportLayoutTests(unittest.TestCase):
             [field.name for field in embed.fields[:3]],
             ["작성자", "발행일", "내용"],
         )
-        self.assertEqual(embed.fields[-1].value, "이미지 표시 시간을 단축했습니다.\n#iOS #Swift")
+        self.assertEqual(embed.fields[-1].value, "이미지 표시 시간을 단축했습니다.\n**#iOS #Swift**")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,8 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
         )
         fields = embed.fields
         self.assertEqual([field.name for field in fields], ["작성자", "발행일", "내용"])
-        self.assertEqual(fields[-1].value, "요약 본문\n#파이썬 #디스코드")
+        self.assertEqual(fields[-1].value, "요약 본문\n**#파이썬 #디스코드**")
+        self.assertIsNone(embed.thumbnail.url)
 
     def test_long_summary_keeps_the_hashtag_line_within_the_field_limit(self):
         embed = new_post_embed(
@@ -26,7 +27,7 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
         content = embed.fields[-1]
         self.assertEqual(content.name, "내용")
         self.assertLessEqual(len(content.value), 1024)
-        self.assertTrue(content.value.endswith("...\n#파이썬"))
+        self.assertTrue(content.value.endswith("...\n**#파이썬**"))
 
     async def test_manual_poll_sends_before_summary_and_edits_original_message(self):
         await self.check_notification(manual=True, api_key="test-key", success=True)
@@ -41,9 +42,12 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
         await self.check_notification(manual=False, api_key="", success=False)
 
     async def test_automatic_poll_sends_without_pending_status_when_body_is_missing(self):
-        await self.check_notification(manual=False, api_key="test-key", success=False, body="")
+        await self.check_notification(manual=False, api_key="test-key", success=False, body="", thumbnail_url=None)
 
-    async def check_notification(self, *, manual, api_key, success, body="본문", rate_limited=False):
+    async def check_notification(
+        self, *, manual, api_key, success, body="본문", rate_limited=False,
+        thumbnail_url: str | None = "https://example.com/cover.png",
+    ):
         monitor = rss_monitor.RSSMonitor(Mock())
         self.addCleanup(monitor.cog_unload)
         member = {
@@ -81,9 +85,11 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
             edited.set()
 
         summarize_mock = AsyncMock(side_effect=summarize)
+        fetch_thumbnail = AsyncMock(return_value=thumbnail_url)
         message.edit.side_effect = edit
         with (
             patch.object(rss_monitor.Config, "GEMINI_API_KEY", api_key),
+            patch.object(rss_monitor, "fetch_post_thumbnail", fetch_thumbnail),
             patch.object(rss_monitor.db, "get_all_members", AsyncMock(return_value=[member])),
             patch.object(rss_monitor.db, "is_post_exists", AsyncMock(return_value=False)),
             patch.object(rss_monitor.db, "add_post", AsyncMock(return_value=True)),
@@ -95,14 +101,16 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
             poll = monitor.manual_poll("3") if manual else monitor._check_feed(member, channel)
             self.assertEqual(await asyncio.wait_for(poll, timeout=2), 1)
             channel.send.assert_awaited_once()
+            fetch_thumbnail.assert_awaited_once_with(entry["link"])
+            initial = channel.send.await_args.kwargs["embed"]
+            self.assertEqual(initial.thumbnail.url, thumbnail_url)
             if not api_key or not body:
-                self.assertNotIn("내용", [field.name for field in channel.send.await_args.kwargs["embed"].fields])
+                self.assertNotIn("내용", [field.name for field in initial.fields])
                 message.edit.assert_not_awaited()
                 update_post_ai.assert_not_awaited()
                 summarize_mock.assert_not_awaited()
                 queue_retry.assert_not_awaited()
                 return
-            initial = channel.send.await_args.kwargs["embed"]
             self.assertEqual(initial.fields[-1].name, "내용")
             self.assertIn("생성 중", initial.fields[-1].value)
             message.edit.assert_not_awaited()
@@ -115,9 +123,10 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
         queue_retry.assert_awaited_once_with(1, "https://example.com/post", 5, 4, "본문")
         message.edit.assert_awaited_once()
         final = message.edit.await_args.kwargs["embed"]
+        self.assertEqual(final.thumbnail.url, thumbnail_url)
         if success:
             finish_retry.assert_awaited_once_with(1, "https://example.com/post")
-            self.assertEqual(final.fields[-1].value, "요약 본문\n#파이썬")
+            self.assertEqual(final.fields[-1].value, "요약 본문\n**#파이썬**")
         else:
             finish_retry.assert_not_awaited()
             self.assertEqual(final.fields[-1].name, "내용")

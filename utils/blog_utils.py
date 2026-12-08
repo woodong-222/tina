@@ -7,7 +7,7 @@ import feedparser
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from html.parser import HTMLParser
-from urllib.parse import unquote, urlsplit
+from urllib.parse import SplitResult, unquote, urljoin, urlsplit
 
 from utils.time_utils import get_kst_now, KST
 import database as db
@@ -23,6 +23,7 @@ _ENTITIES = {
     "&quot;": '"', "&#39;": "'", "&apos;": "'",
 }
 _MAX_RETRY_PAGE_BYTES = 2 * 1024 * 1024
+_MAX_THUMBNAIL_PAGE_BYTES = 256 * 1024
 _VELOG_POST_STATE_RE = re.compile(r"<script(?:\s[^>]*)?>\s*window\.__APOLLO_STATE__\s*=\s*")
 _BLOCK_TAGS = {
     "address", "blockquote", "br", "dd", "div", "dt", "figcaption", "figure", "h1", "h2",
@@ -124,21 +125,32 @@ def _extract_velog_article(markup: str, username: str, slug: str) -> str:
     return _WS_RE.sub(" ", body).strip()
 
 
-async def fetch_retry_post_content(url: str) -> str:
-    """RSS에 남지 않은 티스토리·벨로그 공개 글의 원문 본문을 가져옴."""
+def _validate_public_post_url(url: str) -> tuple[SplitResult, re.Match[str] | None] | None:
+    """재처리가 허용된 티스토리·벨로그 공개 글 URL을 검증."""
     try:
         parsed = urlsplit(url)
         if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port not in (None, 443):
-            return ""
+            return None
     except ValueError:
-        return ""
+        return None
     host = parsed.hostname or ""
     if host == "velog.io":
         path = re.fullmatch(r"/@([^/]+)/([^/]+)/?", parsed.path)
         if not path:
-            return ""
+            return None
     elif not re.fullmatch(r"[a-z0-9-]+\.tistory\.com", host) or not parsed.path.strip("/"):
+        return None
+    else:
+        path = None
+    return parsed, path
+
+
+async def fetch_retry_post_content(url: str) -> str:
+    """RSS에 남지 않은 티스토리·벨로그 공개 글의 원문 본문을 가져옴."""
+    validated = _validate_public_post_url(url)
+    if not validated:
         return ""
+    _, path = validated
 
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
@@ -153,9 +165,67 @@ async def fetch_retry_post_content(url: str) -> str:
         markup = body.decode("utf-8", errors="replace")
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         return ""
-    if host == "velog.io":
+    if path is not None:
         return _extract_velog_article(markup, unquote(path[1]), unquote(path[2]))
     return _extract_tistory_article(markup)
+
+
+class _PostThumbnailParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.images: dict[str, str] = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "meta":
+            return
+        values = {key.lower(): value for key, value in attrs if key and isinstance(value, str)}
+        property_name = (values.get("property") or values.get("name") or "").lower()
+        content = values.get("content", "").strip()
+        if property_name in {"og:image", "og:image:secure_url"} and content:
+            self.images.setdefault(property_name, content)
+
+
+def _normalize_thumbnail_url(raw_url: str, article_url: str) -> str | None:
+    if not raw_url or any(ord(char) < 32 or char.isspace() for char in raw_url):
+        return None
+    try:
+        resolved = urljoin(article_url, raw_url)
+        parsed = urlsplit(resolved)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return None
+        if parsed.username or parsed.password:
+            return None
+        parsed.port
+    except ValueError:
+        return None
+    return resolved
+
+
+async def fetch_post_thumbnail(url: str) -> str | None:
+    """공개 글에 선언된 대표 이미지 주소를 반환."""
+    if not _validate_public_post_url(url):
+        return None
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as session:
+            async with session.get(url, allow_redirects=False) as response:
+                if response.status != 200 or response.content_type != "text/html":
+                    return None
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    remaining = _MAX_THUMBNAIL_PAGE_BYTES - len(body)
+                    body.extend(chunk[:remaining])
+                    if len(body) == _MAX_THUMBNAIL_PAGE_BYTES:
+                        break
+        parser = _PostThumbnailParser()
+        parser.feed(body.decode("utf-8", errors="replace"))
+        parser.close()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        return None
+    for property_name in ("og:image:secure_url", "og:image"):
+        image = _normalize_thumbnail_url(parser.images.get(property_name, ""), url)
+        if image:
+            return image
+    return None
 
 
 def normalize_tistory_url(raw_url: str) -> str | None:
