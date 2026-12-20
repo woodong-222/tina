@@ -1,7 +1,7 @@
 [project]
-name = "woo-bot"
+name = "tina"
 version = "0.1.0"
-description = "Add your description here"
+description = "기술 블로그 모임의 새 글, 마감, 작성 기록을 Discord에서 관리하는 봇"
 requires-python = ">=3.12"
 dependencies = [
     "aiohttp>=3.9.0",

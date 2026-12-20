@@ -124,8 +124,6 @@ class TinaBot(commands.Bot):
         """봇이 새 서버에 초대되었을 때 안내 메시지 전송"""
         logger.info("새 서버 가입: %s (ID: %s)", guild.name, guild.id)
 
-        await self.tree.sync(guild=discord.Object(id=guild.id))
-
         channel = guild.system_channel
         if channel is None:
             for ch in guild.text_channels:
@@ -140,7 +138,7 @@ class TinaBot(commands.Bot):
 def main():
     if not Config.DISCORD_TOKEN or Config.DISCORD_TOKEN == "your_bot_token_here":
         logger.error("DISCORD_TOKEN이 설정되지 않았습니다. .env 파일을 확인해주세요.")
-        logger.error(".env.example을 복사하여 .env를 만들고 토큰을 입력하세요.")
+        logger.error("README의 '시작하기'를 참고해 .env에 DISCORD_TOKEN을 입력하세요.")
         return
 
     bot = TinaBot()

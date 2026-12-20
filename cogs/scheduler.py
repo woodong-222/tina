@@ -15,10 +15,30 @@ logger = logging.getLogger(__name__)
 
 SCAN_TIME = time(hour=0, minute=0, tzinfo=KST)  # 매일 자정 스캔
 
+# 마지막으로 실행한 일정 시각을 서버 설정에 저장하는 키
+SCHEDULE_FORMAT = "%Y-%m-%d %H:%M:%S"
+WEEKLY_REPORT_KEY = "last_weekly_report_at"
+REMIND_KEY = "last_remind_at"
+MONTHLY_REPORT_KEY = "last_monthly_report_at"
+SCHEDULE_KEYS = (WEEKLY_REPORT_KEY, REMIND_KEY, MONTHLY_REPORT_KEY)
+
+
+def latest_daily(now: datetime, hour: int, minute: int) -> datetime:
+    """now 이전(포함) 가장 최근의 hour:minute."""
+    moment = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return moment if moment <= now else moment - timedelta(days=1)
+
+
+def latest_weekly(now: datetime, weekday: int, hour: int, minute: int) -> datetime:
+    """now 이전(포함) 가장 최근의 weekday hour:minute."""
+    moment = latest_daily(now, hour, minute)
+    return moment - timedelta(days=(moment.weekday() - weekday) % 7)
+
 
 class Scheduler(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._retry_moments: dict[str, datetime] = {}
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -65,39 +85,49 @@ class Scheduler(commands.Cog):
             logger.error("알림 발송 가능한 채널 없음 [Guild: %s]", guild_id)
         return fallback
 
+    async def _claim(self, guild_id: str, key: str, moment: datetime, now: datetime) -> bool:
+        """예정 시각(moment)의 작업을 한 번만 실행하도록 선점. 봇이 꺼져 있던 동안 놓친 일정도 잡는다."""
+        marker = moment.strftime(SCHEDULE_FORMAT)
+        if not await db.get_setting(key, guild_id=guild_id) and now - moment >= timedelta(minutes=1):
+            # 기록이 없는 첫 실행에서는 이미 지난 일정을 다시 보내지 않는다.
+            await db.set_setting(guild_id, key, marker)
+            return False
+        return await db.claim_setting(guild_id, key, marker)
+
     @tasks.loop(minutes=1)
     async def main_scheduler(self):
-        """각 서버의 설정 시각에 요약 재시도와 예정된 리포트·리마인드를 실행."""
+        """각 서버의 설정 시각에 요약 재시도와 예정된 리포트·리마인드를 실행. 놓친 일정은 다음 확인 때 실행."""
         now = get_kst_now()
         guild_ids = await db.get_all_guild_ids()
 
         for guild_id in guild_ids:
             try:
                 r_day, r_hour, r_min = await db.get_reset_time(guild_id)
-                if (now.hour, now.minute) != (r_hour, r_min):
-                    continue
 
                 rss_monitor = self.bot.get_cog("RSSMonitor")
-                if rss_monitor is not None:
-                    scheduled_at = now.replace(second=0, microsecond=0)
-                    rss_monitor.schedule_summary_retry(guild_id, scheduled_at)
-                
-                # 1. 초기화 및 리포트 시간 체크
-                if now.weekday() == r_day:
+                retry_at = latest_daily(now, r_hour, r_min)
+                if rss_monitor is not None and self._retry_moments.get(guild_id) != retry_at:
+                    self._retry_moments[guild_id] = retry_at
+                    rss_monitor.schedule_summary_retry(guild_id, retry_at)
+
+                # 1. 주간 리포트 (다음 초기화 전까지 놓친 리포트를 보낸다)
+                report_at = latest_weekly(now, r_day, r_hour, r_min)
+                if await self._claim(guild_id, WEEKLY_REPORT_KEY, report_at, now):
                     logger.info("주간 리포트 발송 조건 충족 [Guild: %s]", guild_id)
                     await self._send_weekly_report(guild_id, r_day, r_hour, r_min)
-                
-                # 2. 리마인드 시간 체크 (정확히 24시간 전)
-                remind_day = (r_day - 1) % 7
-                if now.weekday() == remind_day:
+
+                # 2. 마감 리마인드 (초기화 24시간 전, 마감 전까지만)
+                remind_at = latest_weekly(now, (r_day - 1) % 7, r_hour, r_min)
+                if now < remind_at + timedelta(days=1) and await self._claim(guild_id, REMIND_KEY, remind_at, now):
                     logger.info("마감 리마인드 발송 조건 충족 [Guild: %s]", guild_id)
                     await self._send_remind(guild_id, r_day, r_hour, r_min)
 
-                # 3. 월간 리포트 (매달 1일, 초기화 시간)
-                if now.day == 1:
+                # 3. 월간 리포트 (매달 1일 초기화 시간, 그 달 안에서만)
+                monthly_at = now.replace(day=1, hour=r_hour, minute=r_min, second=0, microsecond=0)
+                if monthly_at <= now and await self._claim(guild_id, MONTHLY_REPORT_KEY, monthly_at, now):
                     logger.info("월간 리포트 발송 조건 충족 [Guild: %s]", guild_id)
                     await self._send_monthly_report(guild_id, now)
-                    
+
             except Exception as e:
                 logger.error("메인 스케줄러 오류 [Guild: %s]: %s", guild_id, e)
 

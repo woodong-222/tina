@@ -59,7 +59,7 @@
    GEMINI_API_KEY=
    ```
 
-   `DATABASE_URL` 예시는 저장소의 Compose에 포함된 PostgreSQL을 사용합니다. `BOT_MODE=test`로 실행하면 디버그 로그를 볼 수 있습니다. `GEMINI_API_KEY`는 선택 항목이며, 요약·해시태그·추천 글 평가에 사용합니다.
+   `DATABASE_URL` 예시는 저장소의 Compose에 포함된 PostgreSQL을 사용합니다. 새로 설치할 때는 `.env`에 `POSTGRES_PASSWORD`를 넣고 `DATABASE_URL`의 비밀번호도 같은 값으로 바꾸세요. 이 값은 DB 볼륨을 처음 만들 때만 적용되므로 이미 운영 중인 서버에서는 바꾸지 않습니다. `BOT_MODE=test`로 실행하면 디버그 로그를 볼 수 있습니다. `GEMINI_API_KEY`는 선택 항목이며, 요약·해시태그·추천 글 평가에 사용합니다.
 
 4. 저장소 폴더에서 컨테이너를 실행합니다.
 

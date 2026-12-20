@@ -524,17 +524,22 @@ async def set_setting(guild_id: str, key: str, value: str):
         )
 
 
-async def claim_daily_summary_retry(guild_id: str, retry_date: str) -> bool:
-    """같은 서버에서 KST 날짜별 재시도 루틴을 한 번만 실행."""
+async def claim_setting(guild_id: str, key: str, value: str) -> bool:
+    """저장된 값보다 큰 값일 때만 갱신하고 True. 일정을 한 번만 실행하는 데 쓴다."""
     async with _pool.acquire() as conn:
         return bool(await conn.fetchval(
             """INSERT INTO settings (guild_id, key, value)
-               VALUES ($1, 'last_summary_retry_date', $2)
+               VALUES ($1, $2, $3)
                ON CONFLICT (guild_id, key) DO UPDATE SET value = EXCLUDED.value
                WHERE settings.value < EXCLUDED.value
                RETURNING TRUE""",
-            guild_id, retry_date,
+            guild_id, key, value,
         ))
+
+
+async def claim_daily_summary_retry(guild_id: str, retry_date: str) -> bool:
+    """같은 서버에서 KST 날짜별 재시도 루틴을 한 번만 실행."""
+    return await claim_setting(guild_id, "last_summary_retry_date", retry_date)
 
 
 # ===== 스트릭 =====
@@ -705,7 +710,7 @@ async def get_all_guild_ids() -> list[str]:
 
 
 async def delete_all_guild_data(guild_id: str):
-    async with _pool.acquire() as conn:
+    async with _pool.acquire() as conn, conn.transaction():
         await conn.execute(
             "DELETE FROM posts WHERE member_id IN (SELECT id FROM members WHERE guild_id = $1)", guild_id
         )

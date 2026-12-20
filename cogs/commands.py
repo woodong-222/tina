@@ -50,6 +50,7 @@ class Commands(commands.Cog):
     # ===== 통계 =====
 
     @app_commands.command(name="통계", description="전체 멤버의 이번 주/이번 달 통계를 확인합니다")
+    @app_commands.guild_only()
     async def stats(self, interaction: discord.Interaction):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)
@@ -147,6 +148,7 @@ class Commands(commands.Cog):
 
     @app_commands.command(name="벌금", description="벌금 현황을 조회합니다")
     @app_commands.describe(유저="조회할 유저 (미입력 시 전체)")
+    @app_commands.guild_only()
     async def penalty(self, interaction: discord.Interaction, 유저: discord.Member = None):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)
@@ -197,6 +199,7 @@ class Commands(commands.Cog):
 
     @app_commands.command(name="새로고침", description="블로그 최신 글을 즉시 확인합니다")
     @app_commands.describe(유저="확인할 유저 (미입력 시 전체)")
+    @app_commands.guild_only()
     async def refresh(self, interaction: discord.Interaction, 유저: discord.Member = None):
         await interaction.response.defer()
 
@@ -312,6 +315,7 @@ class Commands(commands.Cog):
     # ===== 조회 =====
 
     @app_commands.command(name="조회", description="전체 멤버의 이번 주 작성 현황을 조회합니다")
+    @app_commands.guild_only()
     async def post_list(self, interaction: discord.Interaction):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)
@@ -381,6 +385,7 @@ class Commands(commands.Cog):
         await interaction.followup.send(embed=streak_embed(entries))
 
     @app_commands.command(name="멤버목록", description="등록된 멤버 목록을 조회합니다")
+    @app_commands.guild_only()
     async def list_members(self, interaction: discord.Interaction):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)

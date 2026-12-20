@@ -4,8 +4,9 @@ import discord
 import database as db
 from utils.registration import register_and_report
 from utils.time_utils import (
-    parse_pause_until, parse_start_date, format_start_date, get_week_range,
+    parse_pause_until, parse_start_date, format_start_date, get_week_range, get_kst_now,
 )
+from cogs.scheduler import SCHEDULE_FORMAT, SCHEDULE_KEYS
 from utils.embed_builder import (
     info_embed, error_embed, unregister_success_embed,
     settings_changed_embed, not_registered_embed, post_list_embed, COLOR_ADMIN,
@@ -245,6 +246,10 @@ class ResetTimeView(_AdminView):
     async def save(self, interaction: discord.Interaction, button: discord.ui.Button):
         await db.set_setting(self.guild_id, "reset_weekday", str(self.weekday))
         await db.set_setting(self.guild_id, "reset_time", f"{self.hour:02d}:{self.minute:02d}")
+        # 바뀐 일정은 다음 시각부터 적용한다. 이미 지난 시각으로 바꿔도 리포트를 다시 보내지 않는다.
+        changed_at = get_kst_now().strftime(SCHEDULE_FORMAT)
+        for key in SCHEDULE_KEYS:
+            await db.set_setting(self.guild_id, key, changed_at)
         for child in self.children:
             child.disabled = True
         remind = _DAYS[(self.weekday - 1) % 7]

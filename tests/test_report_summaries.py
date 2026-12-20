@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from datetime import datetime
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from cogs.rss_monitor import RSSMonitor
 from cogs.scheduler import Scheduler
@@ -58,6 +58,7 @@ class ReportSummaryTests(unittest.IsolatedAsyncioTestCase):
     async def test_daily_retry_uses_each_guild_report_time_regardless_of_weekday(self):
         bot = Mock()
         scheduler = Scheduler(bot)
+        scheduler._claim = AsyncMock(return_value=False)
         scheduler._send_weekly_report = AsyncMock()
         scheduler._send_monthly_report = AsyncMock()
         scheduler._send_remind = AsyncMock()
@@ -70,10 +71,11 @@ class ReportSummaryTests(unittest.IsolatedAsyncioTestCase):
         ):
             await scheduler.main_scheduler.coro(scheduler)
 
-        bot.get_cog.assert_called_once_with("RSSMonitor")
-        bot.get_cog.return_value.schedule_summary_retry.assert_called_once_with(
-            "1", datetime(2026, 11, 25, 9, 45, tzinfo=KST),
-        )
+        # 아직 오늘 시각이 오지 않은 서버는 어제 시각의 재시도를 놓치지 않도록 잡는다.
+        self.assertEqual(bot.get_cog.return_value.schedule_summary_retry.call_args_list, [
+            call("1", datetime(2026, 11, 25, 9, 45, tzinfo=KST)),
+            call("2", datetime(2026, 11, 24, 9, 46, tzinfo=KST)),
+        ])
         scheduler._send_weekly_report.assert_not_awaited()
         scheduler._send_monthly_report.assert_not_awaited()
         scheduler._send_remind.assert_not_awaited()
@@ -90,6 +92,8 @@ class ReportSummaryTests(unittest.IsolatedAsyncioTestCase):
             patch("cogs.scheduler.get_kst_now", return_value=now),
             patch("cogs.scheduler.db.get_all_guild_ids", AsyncMock(return_value=["1"])),
             patch("cogs.scheduler.db.get_reset_time", AsyncMock(return_value=(0, 9, 0))),
+            patch("cogs.scheduler.db.get_setting", AsyncMock(return_value="")),
+            patch("cogs.scheduler.db.claim_setting", AsyncMock(return_value=True)),
         ):
             await scheduler.main_scheduler.coro(scheduler)
 

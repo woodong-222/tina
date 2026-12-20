@@ -88,6 +88,7 @@ class Admin(commands.Cog):
 
     @app_commands.command(name="벌금변경", description="[관리자] 멤버 벌금을 수동으로 조정합니다")
     @app_commands.describe(유저="대상 유저", 금액="조정할 금액 (양수: 추가, 음수: 차감)")
+    @app_commands.guild_only()
     @is_admin()
     async def adjust_penalty(self, interaction: discord.Interaction, 유저: discord.Member, 금액: int):
         await interaction.response.defer()
@@ -161,12 +162,11 @@ class Admin(commands.Cog):
 
     async def cog_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
         if isinstance(error, app_commands.CheckFailure):
-            pass
-        else:
-            await interaction.response.send_message(
-                embed=command_error_embed(str(error)),
-                ephemeral=True
-            )
+            return
+        logger.error("관리자 명령어 오류 [%s]: %s", interaction.command and interaction.command.name, error)
+        # defer()한 명령어는 response가 이미 사용됐으므로 followup으로 보낸다.
+        send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
+        await send(embed=command_error_embed(str(error)), ephemeral=True)
 
 
 async def setup(bot: commands.Bot):
