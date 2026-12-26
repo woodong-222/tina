@@ -16,5 +16,5 @@ README.md
 .omc/
 .omx/
 .ruff_cache/
-AGENTS.md
-CLAUDE.md
+**/AGENTS.md
+**/CLAUDE.md
