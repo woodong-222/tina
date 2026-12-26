@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from cogs import rss_monitor
 from utils.embed_builder import new_post_embed
 from utils import summarizer
+from utils.blog_utils import _IGNORE_PATTERNS
 
 
 class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
@@ -43,6 +44,26 @@ class PostNotificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_automatic_poll_sends_without_pending_status_when_body_is_missing(self):
         await self.check_notification(manual=False, api_key="test-key", success=False, body="", thumbnail_url=None)
+
+    async def test_tistory_pages_are_not_treated_as_posts(self):
+        monitor = rss_monitor.RSSMonitor(Mock())
+        self.addCleanup(monitor.cog_unload)
+        member = {"id": 1, "discord_id": "2", "discord_name": "작성자", "rss_url": "https://writer.tistory.com/rss"}
+        post_link = "https://writer.tistory.com/entry/how-pages-work"
+        monitor._fetch_feed = AsyncMock(return_value=SimpleNamespace(bozo=False, entries=[
+            {"title": "개인정보처리방침", "link": "https://writer.tistory.com/pages/privacy", "summary": ""},
+            {"title": "글", "link": post_link, "summary": ""},
+        ]))
+        channel = Mock(id=5, send=AsyncMock())
+        channel.guild.get_member.return_value = None
+        with (
+            patch.object(rss_monitor, "fetch_post_thumbnail", AsyncMock(return_value=None)),
+            patch.object(rss_monitor.db, "is_post_exists", AsyncMock(return_value=False)),
+            patch.object(rss_monitor.db, "add_post", AsyncMock(return_value=True)) as add_post,
+        ):
+            self.assertEqual(await monitor._check_feed(member, channel), 1)
+        self.assertEqual([call.kwargs["link"] for call in add_post.await_args_list], [post_link])
+        self.assertTrue(any(p in "https://writer.tistory.com/pages/privacy" for p in _IGNORE_PATTERNS))
 
     async def check_notification(
         self, *, manual, api_key, success, body="본문", rate_limited=False,

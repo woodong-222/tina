@@ -14,7 +14,7 @@ import database as db
 
 logger = logging.getLogger(__name__)
 
-_IGNORE_PATTERNS = ('/category', '/tag', '/guestbook', '/manage')
+_IGNORE_PATTERNS = ('/category', '/tag', '/guestbook', '/manage', '/pages/')
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")

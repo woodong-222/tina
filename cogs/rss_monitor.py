@@ -162,7 +162,8 @@ class RSSMonitor(commands.Cog):
         for entry in feed.entries:
             raw = entry.get("link", "").strip()
             link = unquote(raw) if is_velog else raw
-            if not link:
+            # 티스토리는 개인정보처리방침 같은 페이지도 RSS에 넣는다.
+            if not link or "/pages/" in link:
                 continue
 
             logger.debug("RSS 항목 확인: [%s] %s", member["discord_name"], link)
