@@ -18,7 +18,13 @@ READABILITY_DETAILS = {
     "flow": {"points": 92, "reason": "동작 원리에서 구체적인 예시로 이어짐."},
     "interpretation": {"points": 95, "reason": "계산 예시로 지표의 의미를 풀어 줌."},
 }
+ESSAY_BREAKDOWN = {
+    "specificity_and_honesty": 25.4,
+    "depth_of_reflection": 16.3,
+    "takeaway_and_next_action": 13.2,
+}
 MODEL_RESPONSE = {
+    "post_type": "technical",
     "reader_path": {
         "pattern": "continuous",
         "thread": "동작 원리로 실제 결과 차이를 설명함.",
@@ -40,7 +46,7 @@ class SummaryRetryTests(unittest.IsolatedAsyncioTestCase):
             result, attempts, _ = await self.run_request(503, 200)
         self.assertEqual(attempts, 2)
         self.assertEqual(result, {
-            **{key: value for key, value in MODEL_RESPONSE.items() if key != "reader_path"},
+            **{key: value for key, value in MODEL_RESPONSE.items() if key not in ("post_type", "reader_path")},
             "score": Decimal("90.3"),
             "score_breakdown": {**SCORE_BREAKDOWN, "readability_and_structure": 27.8},
             "readability_details": {
@@ -151,15 +157,20 @@ class SummaryRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(path_schema["required"]), {"pattern", "thread", "interruption", "late_link"})
         self.assertEqual(set(path_schema["properties"]["pattern"]["enum"]), {"reference", "mixed", "continuous"})
         self.assertEqual(path_schema["properties"]["late_link"], {"type": "string"})
-        self.assertEqual(schema["properties"]["score_breakdown"], {
-            "type": "object",
-            "properties": {
-                "technical_accuracy": {"type": "number", "minimum": 0, "maximum": 30},
-                "analysis_and_reasoning": {"type": "number", "minimum": 0, "maximum": 20},
-                "verifiability": {"type": "number", "minimum": 0, "maximum": 20},
-            },
-            "required": list(SCORE_BREAKDOWN),
-        })
+        self.assertEqual(property_order[0], "post_type")
+        self.assertIn("post_type", schema["required"])
+        self.assertEqual(schema["properties"]["post_type"]["enum"], ["technical", "essay"])
+        self.assertEqual(schema["properties"]["score_breakdown"], {"anyOf": [
+            {
+                "type": "object",
+                "properties": {
+                    name: {"type": "number", "minimum": 0, "maximum": limit}
+                    for name, limit in zip(breakdown, (30, 20, 20))
+                },
+                "required": list(breakdown),
+            }
+            for breakdown in (SCORE_BREAKDOWN, ESSAY_BREAKDOWN)
+        ]})
         details_schema = schema["properties"]["readability_details"]
         self.assertEqual(set(details_schema["required"]), set(READABILITY_DETAILS))
         for category in READABILITY_DETAILS:
@@ -169,6 +180,27 @@ class SummaryRetryTests(unittest.IsolatedAsyncioTestCase):
                 "type": "integer", "minimum": 0, "maximum": 100,
             })
             self.assertEqual(item_schema["properties"]["reason"]["type"], "string")
+
+    def test_essay_is_scored_with_its_own_criteria_on_the_same_scale(self):
+        result = summarizer._parse_result(json.dumps({
+            **MODEL_RESPONSE, "post_type": "essay", "score_breakdown": ESSAY_BREAKDOWN,
+        }))
+        self.assertEqual(result["score"], Decimal("82.7"))
+        self.assertEqual(result["score_breakdown"], {**ESSAY_BREAKDOWN, "readability_and_structure": 27.8})
+        for limits in summarizer._SCORE_LIMITS.values():
+            self.assertEqual(sum(limits.values()), 70)
+
+    def test_score_is_dropped_when_criteria_do_not_match_the_post_type(self):
+        for post_type, breakdown in (
+            ("essay", SCORE_BREAKDOWN), ("technical", ESSAY_BREAKDOWN),
+            ("unknown", SCORE_BREAKDOWN), (None, SCORE_BREAKDOWN), ([], SCORE_BREAKDOWN),
+        ):
+            with self.subTest(post_type=post_type), self.assertLogs(summarizer.logger, level="WARNING"):
+                result = summarizer._parse_result(json.dumps({
+                    **MODEL_RESPONSE, "post_type": post_type, "score_breakdown": breakdown,
+                }))
+                self.assertEqual(result["summary"], MODEL_RESPONSE["summary"])
+                self.assertIsNone(result["score"])
 
     def test_empty_recommendation_reason_does_not_discard_the_analysis(self):
         result = summarizer._parse_result(
