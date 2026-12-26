@@ -12,3 +12,9 @@ Dockerfile
 docker-compose.yml
 README.md
 .python-version
+.claude/
+.omc/
+.omx/
+.ruff_cache/
+AGENTS.md
+CLAUDE.md
